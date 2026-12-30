@@ -1403,7 +1403,8 @@ function resetGame(newShapeId = state.shapeId) {
   state.bounceTimer = 0;
   state.hintPieceIndex = -1;
   state.lastActionTime = performance.now();
-  boardRoot.rotation.y = 0;
+  boardRoot.rotation.set(0, 0, 0);
+  boardRoot.position.y = 0;
   boardRoot.scale.set(1, 1, 1);
 
   celebrator.hide();
@@ -1465,9 +1466,9 @@ function animate(now) {
 
   const sideState = state.sides[state.currentSide];
 
-  // Lật mặt 3D
+  // Lật mặt 3D thực tế: nhấc bảng lên rồi lật úp theo trục Z (như cầm Pop It lật tay)
   if (state.flipping) {
-    state.flipProgress += dt * 2.5;
+    state.flipProgress += dt * 1.65;
     if (state.flipProgress >= 0.5 && !state.flipSwapped) {
       state.flipSwapped = true;
       state.currentSide = state.flipTargetSide;
@@ -1477,13 +1478,22 @@ function animate(now) {
     if (state.flipProgress >= 1) {
       state.flipping = false;
       state.flipProgress = 0;
-      boardRoot.rotation.y = 0;
+      boardRoot.rotation.z = 0;
+      boardRoot.position.y = 0;
+      state.bounceTimer = 0.24;
+      state.bounceStrength = 0.032;
     } else {
-      const eased = 0.5 - 0.5 * Math.cos(state.flipProgress * Math.PI);
-      const angle = state.flipProgress < 0.5
-        ? eased * Math.PI
-        : -(1 - eased) * Math.PI;
-      boardRoot.rotation.y = angle;
+      const t = state.flipProgress;
+      const eased = 0.5 - 0.5 * Math.cos(t * Math.PI);
+      const dir = state.flipTargetSide === 'B' ? -1 : 1;
+      const angle = t < 0.5
+        ? dir * eased * Math.PI
+        : -dir * (1 - eased) * Math.PI;
+      boardRoot.rotation.z = angle;
+
+      // Nhấc bảng lên khỏi mặt bàn khi xoay để không bị xuyên sàn
+      const liftHeight = Math.max(2.1, boardWidth * 0.34);
+      boardRoot.position.y = Math.sin(t * Math.PI) * liftHeight;
     }
   }
 
