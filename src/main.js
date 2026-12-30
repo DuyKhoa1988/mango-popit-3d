@@ -1079,6 +1079,24 @@ function isSideAssembled(sideState) {
   return sideState.placed.size === 4;
 }
 
+function triggerHaptic(pattern) {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn rung (ví dụ Safari iOS/iPadOS)
+    }
+  }
+}
+
+function triggerMicroBounce(duration, strength) {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (duration >= state.bounceTimer) {
+    state.bounceTimer = duration;
+    state.bounceStrength = strength;
+  }
+}
+
 function snapPieceHome(pieceIndex) {
   const sideState = state.sides[state.currentSide];
   if (sideState.placed.has(pieceIndex)) return;
@@ -1093,6 +1111,8 @@ function snapPieceHome(pieceIndex) {
   pObj.targetScale = 1;
 
   sound.playSnap();
+  triggerHaptic(22);
+  triggerMicroBounce(0.18, 0.022);
   state.hintPieceIndex = -1;
   state.lastActionTime = performance.now();
 
@@ -1106,6 +1126,7 @@ function snapPieceHome(pieceIndex) {
     state.bounceTimer = 0.5;
     state.bounceStrength = 0.06;
     sound.playAssembled();
+    triggerHaptic([20, 40, 30]);
     setMessage('🧩 Ghép xong rồi! Giờ thì Pop thôi!');
     fitCamera();
     syncUI();
@@ -1143,6 +1164,8 @@ function popBubble(bubbleObj) {
 
   const poppedCount = sideState.popped.size;
   sound.playPop(poppedCount % 6);
+  triggerHaptic(12);
+  triggerMicroBounce(0.11, 0.014);
 
   if (poppedCount === totalBubblesPerSide) {
     sideState.completed = true;
@@ -1152,10 +1175,12 @@ function popBubble(bubbleObj) {
 
     if (bothDone) {
       sound.playAllComplete();
+      triggerHaptic([35, 50, 35, 50, 35, 50, 70]);
       setMessage('🏆 Đỉnh quá Mango! Đã Pop hết cả hai mặt. Bấm Chơi lại nhé!');
       celebrator.show({ isAllComplete: true });
     } else {
       sound.playSideComplete();
+      triggerHaptic([25, 45, 25, 45, 40]);
       setMessage('🎉 Tuyệt vời Mango! Đã Pop hết mặt này. Lật mặt để chơi tiếp nhé!');
       celebrator.show({ isAllComplete: false });
     }
