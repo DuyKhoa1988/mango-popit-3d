@@ -122,7 +122,8 @@ class SoundEngine {
     this.voicePromises = {};
     this.currentVoiceSource = null;
     this.cachedSafariVoice = null;
-    this.voiceMode = this.loadVoiceMode(); // 'neural' (1: Hoài My) | 'safari' (3: Safari)
+    this.onVoicesChange = null;
+    this.voiceMode = this.loadVoiceMode(); // 'neural' (Hoài My) | 'safari' (giọng trình duyệt)
     this.voiceUrls = {
       assembled: './audio/assembled.mp3',
       side_complete: './audio/side_complete.mp3',
@@ -138,8 +139,17 @@ class SoundEngine {
       this.pickVietnameseVoice();
       window.speechSynthesis.addEventListener?.('voiceschanged', () => {
         this.pickVietnameseVoice();
+        if (typeof this.onVoicesChange === 'function') {
+          this.onVoicesChange();
+        }
       });
     }
+  }
+
+  getSafariVoiceLabel() {
+    const voice = this.cachedSafariVoice || this.pickVietnameseVoice();
+    if (!voice || !voice.name) return 'Giọng máy';
+    return voice.name.trim();
   }
 
   loadVoiceMode() {
@@ -1299,15 +1309,17 @@ dom.shapeBtns.forEach((btn) => {
 function syncVoiceButton() {
   if (!dom.voiceToggle) return;
   const isSafari = sound.voiceMode === 'safari';
+  const safariLabel = sound.getSafariVoiceLabel();
   dom.voiceToggle.classList.toggle('is-safari', isSafari);
   dom.voiceIcon.textContent = isSafari ? '🗣️' : '🎙️';
-  dom.voiceLabel.textContent = isSafari ? 'Safari' : 'Hoài My';
-  dom.voiceToggle.setAttribute(
-    'aria-label',
-    isSafari ? 'Đang dùng giọng Safari. Bấm để đổi sang Hoài My.' : 'Đang dùng giọng Hoài My. Bấm để đổi sang Safari.',
-  );
+  dom.voiceLabel.textContent = isSafari ? safariLabel : 'Hoài My';
+  dom.voiceToggle.title = isSafari
+    ? `Đang dùng ${safariLabel}. Bấm để đổi sang Hoài My.`
+    : `Đang dùng Hoài My. Bấm để đổi sang ${safariLabel}.`;
+  dom.voiceToggle.setAttribute('aria-label', dom.voiceToggle.title);
 }
 
+sound.onVoicesChange = syncVoiceButton;
 syncVoiceButton();
 
 dom.voiceToggle?.addEventListener('click', () => {
@@ -1319,10 +1331,11 @@ dom.voiceToggle?.addEventListener('click', () => {
     sound.playSnap();
     sound.playVoiceClip('assembled', { delayMs: 120 });
   }
+  const safariLabel = sound.getSafariVoiceLabel();
   setMessage(
     nextMode === 'neural'
-      ? '🎙️ Đã chọn giọng 1: Hoài My (miền Nam tự nhiên)!'
-      : '🗣️ Đã chọn giọng 3: Safari (giọng máy, pitch chuẩn)!',
+      ? '🎙️ Đã chọn giọng: Hoài My (miền Nam tự nhiên)!'
+      : `🗣️ Đã chọn giọng: ${safariLabel}!`,
   );
 });
 

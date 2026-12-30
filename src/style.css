@@ -609,6 +609,12 @@ body {
     font-size: 0.78rem;
     gap: 4px;
     border-radius: 15px;
+    max-width: 148px;
+  }
+
+  #voice-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .stats-bar {
