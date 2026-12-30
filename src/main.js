@@ -1079,14 +1079,19 @@ function isSideAssembled(sideState) {
   return sideState.placed.size === 4;
 }
 
+let iosHapticInput = null;
 let iosHapticLabel = null;
-function getIosHapticLabel() {
-  if (iosHapticLabel) return iosHapticLabel;
+function ensureIosHapticSwitch() {
+  if (iosHapticLabel && iosHapticInput) return { input: iosHapticInput, label: iosHapticLabel };
   if (typeof document === 'undefined' || !document.body) return null;
 
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent || '') ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (!isIOS) return null;
+
+  const label = document.createElement('label');
+  label.setAttribute('aria-hidden', 'true');
+  label.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.001;overflow:hidden;pointer-events:none;z-index:-1;';
 
   const input = document.createElement('input');
   input.type = 'checkbox';
@@ -1094,17 +1099,15 @@ function getIosHapticLabel() {
   input.setAttribute('switch', '');
   input.setAttribute('aria-hidden', 'true');
   input.tabIndex = -1;
-  input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  input.style.cssText = 'width:100%;height:100%;margin:0;padding:0;pointer-events:none;';
 
-  const label = document.createElement('label');
   label.htmlFor = input.id;
-  label.setAttribute('aria-hidden', 'true');
-  label.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
-
-  document.body.appendChild(input);
+  label.appendChild(input);
   document.body.appendChild(label);
+
+  iosHapticInput = input;
   iosHapticLabel = label;
-  return iosHapticLabel;
+  return { input, label };
 }
 
 function triggerHaptic(pattern) {
@@ -1117,11 +1120,11 @@ function triggerHaptic(pattern) {
     }
   }
 
-  // Fallback mẹo WebKit trên iOS 17.4+ / 18+: bấm label gắn với <input type="checkbox" switch>
+  // Fallback mẹo WebKit trên iOS 17.4+ / 18+: bấm trực tiếp switch trong viewport
   try {
-    const label = getIosHapticLabel();
-    if (label) {
-      label.click();
+    const sw = ensureIosHapticSwitch();
+    if (sw) {
+      sw.label.click();
     }
   } catch {
     // Bỏ qua nếu thiết bị không hỗ trợ
