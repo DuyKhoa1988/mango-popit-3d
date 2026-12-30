@@ -1,7 +1,7 @@
 {
   "name": "mango-popit-3d",
   "private": true,
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Mango Pop It 3D — Game đồ chơi fidget Pop It 3D kết hợp ghép hình cho bé",
   "type": "module",
   "scripts": {

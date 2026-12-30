@@ -89,7 +89,7 @@ const QUADRANT_COLORS = [
   { name: 'green', base: 0xb0f0cf, rim: 0x57d996, frame: 0x57d996 },
 ];
 
-// 6 màu cầu vồng theo đường chéo: hồng, cam, vàng, xanh lá, xanh dương, tím
+// 6 màu cầu vồng theo đường chéo cho Mặt A
 const RAINBOW_COLORS = [
   { unpopped: 0xff6fa5, popped: 0xc93870 }, // Hồng
   { unpopped: 0xff9b54, popped: 0xcf6321 }, // Cam
@@ -97,6 +97,16 @@ const RAINBOW_COLORS = [
   { unpopped: 0x57d996, popped: 0x26995c }, // Xanh lá
   { unpopped: 0x5ab3ff, popped: 0x2574c4 }, // Xanh dương
   { unpopped: 0xa678ff, popped: 0x673db8 }, // Tím
+];
+
+// 6 màu kẹo ngọt pastel riêng cho Mặt B (bong bóng lồi ngược từ Mặt A)
+const RAINBOW_COLORS_B = [
+  { unpopped: 0xff99cc, popped: 0xc4568e }, // Dâu sữa
+  { unpopped: 0xffb899, popped: 0xc9734f }, // Đào ngọt
+  { unpopped: 0xffe885, popped: 0xc4a73d }, // Bơ kem
+  { unpopped: 0x8be8cb, popped: 0x439c81 }, // Bạc hà
+  { unpopped: 0x8ad4ff, popped: 0x4288b5 }, // Ngọc trời
+  { unpopped: 0xd0a6ff, popped: 0x8659b8 }, // Oải hương
 ];
 
 const MILESTONE_PRAISES = [
@@ -512,7 +522,8 @@ function createSideState() {
 // Runtime 3D objects for current board
 let pieceObjects = []; // [{ index, group, dragHitMeshes, targetX, targetZ, targetY, targetScale }]
 let frameObjects = []; // [{ index, group, fillMat, glowMat, edgeMat }]
-let bubbleLookup = []; // [{ key, pieceIndex, mesh, material, colorDef, currentScaleY, targetScaleY, currentY, targetY }]
+let bubbleLookup = []; // [{ key, pieceIndex, colorIndex, mesh, material, colorDef, currentScaleY, targetScaleY, currentY, targetY }]
+let baseTrayMat = null;
 let slotCenters = [];  // 4 home quadrant descriptors on the base tray
 let parkCenters = [];  // 4 outer parking Vector3 positions around the base tray
 let layoutBounds = { w: 12, h: 10 };
@@ -623,12 +634,12 @@ function buildBaseTray() {
   trayGeo.rotateX(Math.PI / 2);
   trayGeo.translate(0, -0.25, 0);
 
-  const trayMat = new THREE.MeshStandardMaterial({
-    color: 0xfbf7ff,
+  baseTrayMat = new THREE.MeshStandardMaterial({
+    color: state.currentSide === 'B' ? 0xfff2f8 : 0xfbf7ff,
     roughness: 0.48,
     metalness: 0.02,
   });
-  const trayMesh = new THREE.Mesh(trayGeo, trayMat);
+  const trayMesh = new THREE.Mesh(trayGeo, baseTrayMat);
   trayMesh.receiveShadow = true;
   trayMesh.castShadow = true;
   baseTrayGroup.add(trayMesh);
@@ -805,9 +816,10 @@ function buildBoard() {
       pieceGroup.add(tile);
       dragHitMeshes.push(tile);
 
-      // Rainbow bubble color along diagonal
-      const colorDef = RAINBOW_COLORS[(r + c) % RAINBOW_COLORS.length];
-      const isPopped = sideState.popped.has(key);
+      // Rainbow bubble color along diagonal (A: classic rainbow, B: candy pastel)
+      const colorIndex = (r + c) % RAINBOW_COLORS.length;
+      const colorDef = getBubbleColorDef(colorIndex, state.currentSide);
+      const isPopped = isBubbleVisuallyPopped(key, state.currentSide);
 
       const collarMat = new THREE.MeshStandardMaterial({
         color: qColor.rim,
@@ -837,6 +849,7 @@ function buildBoard() {
       bubbleLookup.push({
         key,
         pieceIndex: q,
+        colorIndex,
         mesh: dome,
         material: bMat,
         colorDef,
@@ -884,9 +897,26 @@ function getParkPosition(parkIdx) {
   return { x: p.x, z: p.z };
 }
 
+function getBubbleColorDef(colorIndex, side) {
+  const palette = side === 'B' ? RAINBOW_COLORS_B : RAINBOW_COLORS;
+  return palette[colorIndex % palette.length];
+}
+
+function isBubbleVisuallyPopped(key, side) {
+  if (side === 'B') {
+    // Trên Mặt B: bong bóng CHƯA bóp ở Mặt A thì đang lún vào; ĐÃ bóp ở Mặt A thì lồi lên chờ bóp ngược lại!
+    return !state.sides.A.popped.has(key) || state.sides.B.popped.has(key);
+  }
+  return state.sides.A.popped.has(key);
+}
+
 function syncSideVisualsImmediately() {
   const sideState = state.sides[state.currentSide];
   state.gapCurrent = 0;
+
+  if (baseTrayMat) {
+    baseTrayMat.color.setHex(state.currentSide === 'B' ? 0xfff2f8 : 0xfbf7ff);
+  }
 
   for (let q = 0; q < 4; q++) {
     const isPlaced = sideState.placed.has(q);
@@ -909,14 +939,16 @@ function syncSideVisualsImmediately() {
     if (fObj) {
       const fPos = getSlotPosition(q);
       fObj.group.position.set(fPos.x, 0, fPos.z);
-      fObj.fillMat.opacity = sideState.assembled || isPlaced ? 0 : 0.2;
+      fObj.fillMat.opacity = sideState.assembled || isPlaced ? 0 : 0.22;
       fObj.glowMat.opacity = 0;
       fObj.edgeMat.opacity = sideState.assembled || isPlaced ? 0 : 0.85;
     }
   }
 
   bubbleLookup.forEach((b) => {
-    const isPopped = sideState.popped.has(b.key);
+    const colorDef = getBubbleColorDef(b.colorIndex, state.currentSide);
+    b.colorDef = colorDef;
+    const isPopped = isBubbleVisuallyPopped(b.key, state.currentSide);
     b.targetScaleY = isPopped ? -0.38 : 1.02;
     b.targetY = isPopped ? BASE_HEIGHT * 0.5 + 0.065 : BASE_HEIGHT * 0.5 + 0.045;
     b.currentScaleY = b.targetScaleY;
@@ -924,7 +956,7 @@ function syncSideVisualsImmediately() {
     b.mesh.scale.set(1, b.currentScaleY, 1);
     b.mesh.position.y = b.currentY;
     b.mesh.castShadow = !isPopped;
-    b.material.color.setHex(isPopped ? b.colorDef.popped : b.colorDef.unpopped);
+    b.material.color.setHex(isPopped ? colorDef.popped : colorDef.unpopped);
     b.material.roughness = isPopped ? 0.85 : 0.25;
   });
 
@@ -1017,7 +1049,10 @@ function syncUI() {
     dom.stageHint.textContent = '🧩 Kéo mảnh vào bàn base rồi thả tay!';
     dom.canvas.classList.remove('is-pop-mode');
   } else if (!sideState.completed) {
-    dom.stageHint.textContent = '🫧 Chạm hoặc rê tay để Pop bong bóng!';
+    dom.stageHint.textContent =
+      state.currentSide === 'B'
+        ? '🍬 Bóp bong bóng kẹo ngọt lồi ngược lên!'
+        : '🫧 Chạm hoặc rê tay để Pop bong bóng!';
     dom.canvas.classList.add('is-pop-mode');
   } else {
     dom.stageHint.textContent =
@@ -1058,6 +1093,11 @@ function snapPieceHome(pieceIndex) {
 
   if (isSideAssembled(sideState)) {
     sideState.assembled = true;
+    // Ghép xong Mặt A là Mặt B cũng khớp sẵn — lật mặt sang là bóp được liền như Pop It thật!
+    if (state.currentSide === 'A') {
+      state.sides.B.assembled = true;
+      state.sides.B.placed = new Set([0, 1, 2, 3]);
+    }
     state.bounceTimer = 0.5;
     state.bounceStrength = 0.06;
     sound.playAssembled();
@@ -1083,6 +1123,8 @@ function popBubble(bubbleObj) {
   const sideState = state.sides[state.currentSide];
   if (!sideState.assembled) return;
   if (sideState.popped.has(bubbleObj.key)) return;
+  // Trên Mặt B chỉ bóp được bong bóng đã lồi ngược từ Mặt A
+  if (state.currentSide === 'B' && !state.sides.A.popped.has(bubbleObj.key)) return;
 
   startTimerIfNeeded();
   sideState.popped.add(bubbleObj.key);
@@ -1307,6 +1349,13 @@ dom.canvas.addEventListener('pointerleave', handlePointerUp);
 function flipSide() {
   if (state.flipping) return;
   sound.ensureContext();
+
+  if (state.currentSide === 'A' && !state.sides.A.assembled) {
+    sound.playSnap();
+    setMessage('🧩 Mango ghép xong 4 mảnh ở Mặt A rồi hãy Lật mặt nha!');
+    return;
+  }
+
   activeDrags.clear();
   activePops.clear();
   dom.canvas.classList.remove('is-dragging');
@@ -1317,6 +1366,25 @@ function flipSide() {
   state.flipTargetSide = state.currentSide === 'A' ? 'B' : 'A';
   state.hintPieceIndex = -1;
   state.lastActionTime = performance.now();
+
+  if (state.flipTargetSide === 'B') {
+    const readyCount = state.sides.A.popped.size - state.sides.B.popped.size;
+    if (state.sides.B.completed) {
+      setMessage('🏆 Mặt B xong rồi nè Mango! Bấm Chơi lại để chơi ván mới nha!');
+    } else if (state.sides.A.completed) {
+      setMessage('🍬 Mặt B kẹo ngọt! Bóp tiếp các bong bóng lồi lên nha Mango!');
+    } else if (readyCount > 0) {
+      setMessage(`🍬 ${readyCount} bong bóng đã lồi từ Mặt A sang Mặt B! Bóp tiếp nha!`);
+    } else {
+      setMessage('🫧 Chạm bóp ở Mặt A trước để bong bóng lồi sang Mặt B nha!');
+    }
+  } else {
+    setMessage(
+      state.sides.A.completed
+        ? '🎉 Mặt A xong rồi! Lật sang Mặt B chơi tiếp nha!'
+        : '🫧 Mặt A đây rồi! Bóp tiếp nhé Mango!',
+    );
+  }
 }
 
 function resetGame(newShapeId = state.shapeId) {
