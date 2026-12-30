@@ -1514,6 +1514,10 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', fitCamera);
+if (typeof ResizeObserver !== 'undefined' && dom.stageContainer) {
+  const stageObserver = new ResizeObserver(() => fitCamera());
+  stageObserver.observe(dom.stageContainer);
+}
 
 // ============================================================
 // 13. Vòng lặp hoạt ảnh chính
