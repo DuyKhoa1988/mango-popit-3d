@@ -117,6 +117,25 @@ class SoundEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.speechUnlocked = false;
+    this.cachedVoice = null;
+    this.speakTimer = null;
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.pickVietnameseVoice();
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        this.pickVietnameseVoice();
+      });
+    }
+  }
+
+  pickVietnameseVoice() {
+    if (!('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const exact = voices.find((v) => v.lang && v.lang.toLowerCase() === 'vi-vn');
+    const partial = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('vi'));
+    this.cachedVoice = exact || partial || null;
+    return this.cachedVoice;
   }
 
   ensureContext() {
@@ -129,11 +148,69 @@ class SoundEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    if (!this.speechUnlocked && 'speechSynthesis' in window) {
+      this.speechUnlocked = true;
+      try {
+        // Mở khóa speechSynthesis trên iOS/iPadOS Safari từ thao tác chạm đầu tiên
+        const warmUp = new SpeechSynthesisUtterance('');
+        warmUp.volume = 0;
+        window.speechSynthesis.speak(warmUp);
+      } catch {
+        // Bỏ qua nếu trình duyệt không cho phép
+      }
+    }
     return this.ctx;
   }
 
   setEnabled(value) {
     this.enabled = value;
+    if (!value) {
+      this.stopSpeech();
+    }
+  }
+
+  stopSpeech() {
+    clearTimeout(this.speakTimer);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  speak(text, { delayMs = 0, interrupt = true } = {}) {
+    if (!this.enabled) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    clearTimeout(this.speakTimer);
+    const run = () => {
+      if (!this.enabled) return;
+      try {
+        if (interrupt) {
+          window.speechSynthesis.cancel();
+        }
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'vi-VN';
+        utter.rate = 0.96;
+        utter.pitch = 1.12;
+        utter.volume = 1;
+        const voice = this.cachedVoice || this.pickVietnameseVoice();
+        if (voice) {
+          utter.voice = voice;
+        }
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // ignore
+      }
+    };
+
+    if (delayMs > 0) {
+      this.speakTimer = setTimeout(run, delayMs);
+    } else {
+      run();
+    }
   }
 
   playPop(pitchOffset = 0) {
@@ -213,16 +290,23 @@ class SoundEngine {
   playAssembled() {
     // 2 nốt vui vẻ khi ghép xong
     this.playNotes([523.25, 783.99], 0.11, 0.26);
+    this.speak('Ghép xong rồi! Giờ thì bóp bong bóng thôi nào Mango ơi!', { delayMs: 220 });
   }
 
   playSideComplete() {
     // 4 nốt khi xong một mặt
     this.playNotes([523.25, 659.25, 783.99, 1046.5], 0.11, 0.34);
+    this.speak('Tuyệt vời Mango ơi! Con đã bóp hết mặt này rồi! Lật mặt để chơi tiếp nhé!', {
+      delayMs: 380,
+    });
   }
 
   playAllComplete() {
     // 7 nốt khi xong cả hai mặt
     this.playNotes([523.25, 659.25, 783.99, 1046.5, 987.77, 1046.5, 1318.5], 0.1, 0.36);
+    this.speak('Đỉnh quá Mango ơi! Con đã bóp hết cả hai mặt rồi! Hoan hô! Bấm chơi lại nhé!', {
+      delayMs: 650,
+    });
   }
 }
 
@@ -1077,6 +1161,7 @@ function flipSide() {
 
 function resetGame(newShapeId = state.shapeId) {
   sound.ensureContext();
+  sound.stopSpeech();
   state.shapeId = newShapeId;
   state.currentSide = 'A';
   state.sides = {

@@ -380,18 +380,18 @@ body {
 .celebrate-banner {
   position: absolute;
   left: 50%;
-  top: 14px;
+  top: 12px;
   transform: translateX(-50%);
   z-index: 5;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  padding: 12px 24px;
-  border-radius: 24px;
+  padding: 10px 20px;
+  border-radius: 22px;
   box-shadow: 0 14px 30px rgba(130, 68, 178, 0.28);
   text-align: center;
   pointer-events: none;
-  max-width: calc(100% - 28px);
+  width: min(92%, 360px);
   animation: banner-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
