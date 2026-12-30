@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Mango Pop It" />
+    <meta
+      name="description"
+      content="Mango Pop It 3D — Bóp bong bóng, vui mỗi ngày! Game đồ chơi fidget Pop It dạng 3D kết hợp ghép hình 4 mảnh dành cho bé."
+    />
+    <title>Mango Pop It 3D — Bóp bong bóng, vui mỗi ngày!</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23ff85ba'/%3E%3Ccircle cx='24' cy='22' r='8' fill='%23ffffff' fill-opacity='0.65'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- 1. Thanh đầu trang -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-badge" aria-hidden="true">🫧</div>
+          <div class="brand-text">
+            <span class="brand-logo">MANGO POP IT</span>
+            <span class="brand-tagline">Bóp bong bóng, vui mỗi ngày!</span>
+          </div>
+        </div>
+        <button
+          id="sound-toggle"
+          class="icon-btn"
+          type="button"
+          aria-label="Bật hoặc tắt âm thanh"
+          aria-pressed="true"
+          title="Bật / tắt tiếng"
+        >
+          <span id="sound-icon" aria-hidden="true">🔊</span>
+        </button>
+      </header>
+
+      <main class="main-content">
+        <!-- 2. Tiêu đề -->
+        <section class="hero">
+          <h1 class="hero-title">Chạm để Pop!</h1>
+          <p class="hero-subtitle">
+            Ghép 4 mảnh vào khung mờ cùng màu, rồi chạm hoặc rê tay để bóp bong bóng thật vui!
+          </p>
+        </section>
+
+        <!-- 3. Bảng thống kê -->
+        <section class="stats-bar" aria-label="Tiến độ trò chơi">
+          <div class="stat-pill stat-count">
+            <span class="stat-emoji" aria-hidden="true">🫧</span>
+            <span class="stat-label">Đã Pop</span>
+            <strong id="pop-count" class="stat-value">0 / 36</strong>
+          </div>
+
+          <div class="progress-wrap" aria-label="Thanh tiến độ">
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <span id="progress-percent" class="progress-percent">0%</span>
+          </div>
+
+          <div class="stat-pill stat-timer">
+            <span class="stat-emoji" aria-hidden="true">⏱️</span>
+            <span class="stat-label">Thời gian</span>
+            <strong id="timer-value" class="stat-value">0:00</strong>
+          </div>
+        </section>
+
+        <!-- 4. Hàng chọn hình -->
+        <nav class="shape-picker" aria-label="Chọn hình bảng Pop It">
+          <button class="shape-btn is-active" type="button" data-shape="square" id="shape-square">
+            <span class="shape-icon" aria-hidden="true">🟪</span>
+            <span class="shape-name">Vuông</span>
+          </button>
+          <button class="shape-btn" type="button" data-shape="heart" id="shape-heart">
+            <span class="shape-icon" aria-hidden="true">💗</span>
+            <span class="shape-name">Tim</span>
+          </button>
+          <button class="shape-btn" type="button" data-shape="circle" id="shape-circle">
+            <span class="shape-icon" aria-hidden="true">🟠</span>
+            <span class="shape-name">Tròn</span>
+          </button>
+          <button class="shape-btn" type="button" data-shape="star" id="shape-star">
+            <span class="shape-icon" aria-hidden="true">⭐</span>
+            <span class="shape-name">Sao</span>
+          </button>
+          <button class="shape-btn" type="button" data-shape="butterfly" id="shape-butterfly">
+            <span class="shape-icon" aria-hidden="true">🦋</span>
+            <span class="shape-name">Bướm</span>
+          </button>
+        </nav>
+
+        <!-- 5. Sân chơi 3D -->
+        <section class="stage-card" aria-label="Khu vực chơi 3D">
+          <div class="stage-hud-top">
+            <span id="side-badge" class="hud-badge">MẶT A · VUÔNG</span>
+            <span id="stage-hint" class="hud-hint">🧩 Kéo 4 mảnh về đúng khung mờ</span>
+            <span id="remaining-badge" class="hud-remaining">Còn 36</span>
+          </div>
+
+          <div id="stage-container" class="stage-container">
+            <canvas id="game-canvas" aria-label="Bảng Mango Pop It 3D"></canvas>
+            <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+            <div id="celebrate-banner" class="celebrate-banner" aria-live="polite" hidden>
+              <div id="celebrate-emoji" class="celebrate-emoji" aria-hidden="true">🎉</div>
+              <div id="celebrate-title" class="celebrate-title">Tuyệt vời Mango!</div>
+              <div id="celebrate-subtitle" class="celebrate-subtitle">
+                Bấm Lật mặt để chơi tiếp nhé!
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Nút điều khiển -->
+        <div class="controls">
+          <button id="flip-btn" class="action-btn btn-flip" type="button">
+            <span aria-hidden="true">🔄</span>
+            <span>Lật mặt</span>
+          </button>
+          <button id="reset-btn" class="action-btn btn-reset" type="button">
+            <span aria-hidden="true">✨</span>
+            <span>Chơi lại</span>
+          </button>
+        </div>
+
+        <!-- 7. Dòng lời nhắn -->
+        <p id="message-box" class="message-box" aria-live="polite">
+          Sẵn sàng chưa Mango? Ghép 4 mảnh lại trước nhé! 🧩
+        </p>
+      </main>
+
+      <!-- 8. Chân trang -->
+      <footer class="footer">
+        <p>Made with 💛 for Mango</p>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

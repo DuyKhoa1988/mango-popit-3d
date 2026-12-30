@@ -1,0 +1,1274 @@
+import * as THREE from 'three';
+import './style.css';
+import { Celebrator } from './celebrate.js';
+
+// ============================================================
+// 1. Dữ liệu hình dạng bảng (tất cả đều đối xứng trái – phải)
+// ============================================================
+const SHAPES = {
+  square: {
+    id: 'square',
+    label: 'VUÔNG',
+    cols: 6,
+    rows: 6,
+    mask: [
+      [1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+    ],
+  },
+  heart: {
+    id: 'heart',
+    label: 'TRÁI TIM',
+    cols: 7,
+    rows: 6,
+    mask: [
+      [0, 1, 1, 0, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1],
+      [0, 1, 1, 1, 1, 1, 0],
+      [0, 0, 1, 1, 1, 0, 0],
+      [0, 0, 0, 1, 0, 0, 0],
+    ],
+  },
+  circle: {
+    id: 'circle',
+    label: 'TRÒN',
+    cols: 7,
+    rows: 7,
+    mask: [
+      [0, 0, 1, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1],
+      [0, 1, 1, 1, 1, 1, 0],
+      [0, 0, 1, 1, 1, 0, 0],
+    ],
+  },
+  star: {
+    id: 'star',
+    label: 'NGÔI SAO',
+    cols: 7,
+    rows: 7,
+    mask: [
+      [0, 0, 0, 1, 0, 0, 0],
+      [0, 0, 1, 1, 1, 0, 0],
+      [1, 1, 1, 1, 1, 1, 1],
+      [0, 1, 1, 1, 1, 1, 0],
+      [0, 0, 1, 1, 1, 0, 0],
+      [0, 1, 1, 0, 1, 1, 0],
+      [1, 0, 0, 0, 0, 0, 1],
+    ],
+  },
+  butterfly: {
+    id: 'butterfly',
+    label: 'BƯỚM',
+    cols: 7,
+    rows: 7,
+    mask: [
+      [1, 1, 0, 0, 0, 1, 1],
+      [1, 1, 1, 0, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1],
+      [0, 1, 1, 1, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 0, 1, 0, 1, 1],
+      [0, 1, 0, 1, 0, 1, 0],
+    ],
+  },
+};
+
+// 4 màu mảnh ghép (Trên-Trái: Hồng, Trên-Phải: Xanh dương, Dưới-Trái: Vàng, Dưới-Phải: Xanh lá)
+const QUADRANT_COLORS = [
+  { name: 'pink', base: 0xffb3cf, rim: 0xff6fa5, frame: 0xff6fa5 },
+  { name: 'blue', base: 0xb3dcff, rim: 0x5ab3ff, frame: 0x5ab3ff },
+  { name: 'yellow', base: 0xffe89e, rim: 0xffcc42, frame: 0xffcc42 },
+  { name: 'green', base: 0xb0f0cf, rim: 0x57d996, frame: 0x57d996 },
+];
+
+// 6 màu cầu vồng theo đường chéo: hồng, cam, vàng, xanh lá, xanh dương, tím
+const RAINBOW_COLORS = [
+  { unpopped: 0xff6fa5, popped: 0xc93870 }, // Hồng
+  { unpopped: 0xff9b54, popped: 0xcf6321 }, // Cam
+  { unpopped: 0xffd54f, popped: 0xc79516 }, // Vàng
+  { unpopped: 0x57d996, popped: 0x26995c }, // Xanh lá
+  { unpopped: 0x5ab3ff, popped: 0x2574c4 }, // Xanh dương
+  { unpopped: 0xa678ff, popped: 0x673db8 }, // Tím
+];
+
+const MILESTONE_PRAISES = [
+  'Giỏi lắm Mango ơi! Tiếp tục nhé! ✨',
+  'Mango bóp giỏi quá trời luôn! 🌟',
+  'Tuyệt cú mèo! Cố lên Mango nhé! 💛',
+];
+
+const CELL_SIZE = 1.0;
+const BASE_HEIGHT = 0.42;
+const BUBBLE_RADIUS = 0.38;
+const PUZZLE_GAP = 0.62;
+
+// ============================================================
+// 2. Âm thanh tổng hợp bằng Web Audio API
+// ============================================================
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+  }
+
+  ensureContext() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  setEnabled(value) {
+    this.enabled = value;
+  }
+
+  playPop(pitchOffset = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const startFreq = 480 + pitchOffset * 24 + (Math.random() - 0.5) * 40;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.085);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+
+    // Subtle crisp silicone click
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(1100, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(320, now + 0.025);
+    clickGain.gain.setValueAtTime(0.08, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+    clickOsc.connect(clickGain);
+    clickGain.connect(ctx.destination);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.03);
+  }
+
+  playSnap() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.1);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  playNotes(notes, step = 0.11, duration = 0.28) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    notes.forEach((freq, idx) => {
+      const t = now + idx * step;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.18, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + duration + 0.02);
+    });
+  }
+
+  playAssembled() {
+    // 2 nốt vui vẻ khi ghép xong
+    this.playNotes([523.25, 783.99], 0.11, 0.26);
+  }
+
+  playSideComplete() {
+    // 4 nốt khi xong một mặt
+    this.playNotes([523.25, 659.25, 783.99, 1046.5], 0.11, 0.34);
+  }
+
+  playAllComplete() {
+    // 7 nốt khi xong cả hai mặt
+    this.playNotes([523.25, 659.25, 783.99, 1046.5, 987.77, 1046.5, 1318.5], 0.1, 0.36);
+  }
+}
+
+// ============================================================
+// 3. Tiện ích tạo hoán vị đảo (không mảnh nào ở đúng ô)
+// ============================================================
+function createDerangement() {
+  const arr = [0, 1, 2, 3];
+  let valid = false;
+  while (!valid) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    valid = arr.every((slot, idx) => slot !== idx);
+  }
+  return arr;
+}
+
+function createRoundedRectShape(w, h, r) {
+  const shape = new THREE.Shape();
+  const hw = w / 2;
+  const hh = h / 2;
+  const rr = Math.min(r, hw, hh);
+  shape.moveTo(-hw + rr, -hh);
+  shape.lineTo(hw - rr, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + rr);
+  shape.lineTo(hw, hh - rr);
+  shape.quadraticCurveTo(hw, hh, hw - rr, hh);
+  shape.lineTo(-hw + rr, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - rr);
+  shape.lineTo(-hw, -hh + rr);
+  shape.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
+  return shape;
+}
+
+// ============================================================
+// 4. Tham chiếu DOM
+// ============================================================
+const dom = {
+  stageContainer: document.getElementById('stage-container'),
+  canvas: document.getElementById('game-canvas'),
+  confettiCanvas: document.getElementById('confetti-canvas'),
+  banner: document.getElementById('celebrate-banner'),
+  bannerEmoji: document.getElementById('celebrate-emoji'),
+  bannerTitle: document.getElementById('celebrate-title'),
+  bannerSubtitle: document.getElementById('celebrate-subtitle'),
+  soundToggle: document.getElementById('sound-toggle'),
+  soundIcon: document.getElementById('sound-icon'),
+  popCount: document.getElementById('pop-count'),
+  progressFill: document.getElementById('progress-fill'),
+  progressPercent: document.getElementById('progress-percent'),
+  timerValue: document.getElementById('timer-value'),
+  sideBadge: document.getElementById('side-badge'),
+  stageHint: document.getElementById('stage-hint'),
+  remainingBadge: document.getElementById('remaining-badge'),
+  flipBtn: document.getElementById('flip-btn'),
+  resetBtn: document.getElementById('reset-btn'),
+  messageBox: document.getElementById('message-box'),
+  shapeBtns: Array.from(document.querySelectorAll('.shape-btn')),
+};
+
+const sound = new SoundEngine();
+const celebrator = new Celebrator(
+  dom.confettiCanvas,
+  dom.banner,
+  dom.bannerEmoji,
+  dom.bannerTitle,
+  dom.bannerSubtitle,
+);
+
+// ============================================================
+// 5. Khởi tạo Three.js
+// ============================================================
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(36, 1.5, 0.1, 100);
+camera.position.set(0, 12.2, 4.4);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: dom.canvas,
+  antialias: true,
+  alpha: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+
+// Ánh sáng mềm, ấm áp cho đồ chơi pastel
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe8d5ff, 1.15);
+scene.add(hemiLight);
+
+const dirLight = new THREE.DirectionalLight(0xfffaf2, 1.25);
+dirLight.position.set(5, 14, 7);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(1024, 1024);
+dirLight.shadow.camera.near = 2;
+dirLight.shadow.camera.far = 30;
+dirLight.shadow.camera.left = -8;
+dirLight.shadow.camera.right = 8;
+dirLight.shadow.camera.top = 8;
+dirLight.shadow.camera.bottom = -8;
+dirLight.shadow.bias = -0.0008;
+dirLight.shadow.radius = 4;
+scene.add(dirLight);
+
+const rimLight = new THREE.DirectionalLight(0xd9bfff, 0.55);
+rimLight.position.set(-7, 6, -6);
+scene.add(rimLight);
+
+// Mặt sàn nhận bóng mềm (trong suốt chỉ hiện bóng)
+const shadowPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(36, 36),
+  new THREE.ShadowMaterial({ opacity: 0.13 }),
+);
+shadowPlane.rotation.x = -Math.PI / 2;
+shadowPlane.position.y = -0.32;
+shadowPlane.receiveShadow = true;
+scene.add(shadowPlane);
+
+// Nhóm gốc của cả bảng (dùng cho hiệu ứng lật & nảy chúc mừng)
+const boardRoot = new THREE.Group();
+scene.add(boardRoot);
+
+const framesGroup = new THREE.Group();
+const piecesGroup = new THREE.Group();
+boardRoot.add(framesGroup);
+boardRoot.add(piecesGroup);
+
+// Shared geometries
+const bubbleDomeGeo = new THREE.SphereGeometry(BUBBLE_RADIUS, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55);
+const bubbleCollarGeo = new THREE.TorusGeometry(BUBBLE_RADIUS * 0.99, 0.045, 10, 28);
+bubbleCollarGeo.rotateX(Math.PI / 2);
+
+const tileShape = createRoundedRectShape(CELL_SIZE * 0.98, CELL_SIZE * 0.98, 0.24);
+const tileGeo = new THREE.ExtrudeGeometry(tileShape, {
+  depth: BASE_HEIGHT,
+  bevelEnabled: true,
+  bevelThickness: 0.06,
+  bevelSize: 0.055,
+  bevelSegments: 4,
+});
+tileGeo.rotateX(Math.PI / 2);
+tileGeo.translate(0, BASE_HEIGHT * 0.5, 0);
+
+// Raycasting helpers
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
+const intersectPoint = new THREE.Vector3();
+
+// ============================================================
+// 6. Trạng thái game
+// ============================================================
+const state = {
+  shapeId: 'square',
+  currentSide: 'A',
+  sides: {
+    A: createSideState(),
+    B: createSideState(),
+  },
+  timerStarted: false,
+  elapsedSeconds: 0,
+  lastActionTime: performance.now(),
+  hintPieceIndex: -1,
+  flipping: false,
+  flipProgress: 0,
+  flipSwapped: false,
+  flipTargetSide: 'A',
+  bounceTimer: 0,
+  bounceStrength: 0,
+  gapCurrent: PUZZLE_GAP,
+};
+
+function createSideState() {
+  return {
+    slots: createDerangement(), // slots[pieceIdx] = currentSlotIdx
+    assembled: false,
+    popped: new Set(),
+    completed: false,
+  };
+}
+
+// Runtime 3D objects for current board
+let pieceObjects = []; // [{ index, group, homeCenter, slotCenters, dragHitMeshes, bubbles, baseY, offsetY, bouncePhase }]
+let frameObjects = []; // [{ index, group, fillMat, edgeMat }]
+let bubbleLookup = []; // [{ key, pieceIndex, mesh, material, colorDef, currentScaleY, targetScaleY, currentY, targetY }]
+let slotCenters = []; // 4 Vector3 positions for the 4 quadrants
+let totalBubblesPerSide = 36;
+let boardWidth = 6;
+let boardHeight = 6;
+
+// Multi-touch interaction maps
+const activeDrags = new Map(); // pointerId -> { pieceIndex, offsetX, offsetZ, originSlot }
+const activePops = new Map();  // pointerId -> { lastX, lastY }
+
+// ============================================================
+// 7. Dựng bảng 3D cho hình dạng hiện tại
+// ============================================================
+function clearGroup(group) {
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    group.remove(child);
+    child.traverse((obj) => {
+      if (obj.material) {
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+      if (obj.geometry && obj.geometry !== bubbleDomeGeo && obj.geometry !== bubbleCollarGeo && obj.geometry !== tileGeo) {
+        obj.geometry.dispose();
+      }
+    });
+  }
+}
+
+function getQuadrantIndex(col, row, cols, rows) {
+  const splitCol = Math.ceil(cols / 2);
+  const splitRow = Math.ceil(rows / 2);
+  const right = col >= splitCol ? 1 : 0;
+  const bottom = row >= splitRow ? 2 : 0;
+  return bottom + right; // 0: TL, 1: TR, 2: BL, 3: BR
+}
+
+function getCellWorldCenter(col, row, cols, rows) {
+  const x = (col - (cols - 1) / 2) * CELL_SIZE;
+  const z = (row - (rows - 1) / 2) * CELL_SIZE;
+  return new THREE.Vector3(x, 0, z);
+}
+
+function buildBoard() {
+  clearGroup(framesGroup);
+  clearGroup(piecesGroup);
+  activeDrags.clear();
+  activePops.clear();
+
+  pieceObjects = [];
+  frameObjects = [];
+  bubbleLookup = [];
+  slotCenters = [];
+
+  const shape = SHAPES[state.shapeId];
+  const { cols, rows, mask } = shape;
+  boardWidth = cols * CELL_SIZE;
+  boardHeight = rows * CELL_SIZE;
+
+  // Group cells by quadrant
+  const quadCells = [[], [], [], []];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (mask[r][c] === 1) {
+        const q = getQuadrantIndex(c, r, cols, rows);
+        quadCells[q].push({ r, c, key: `${r}_${c}` });
+      }
+    }
+  }
+
+  totalBubblesPerSide = quadCells.reduce((acc, arr) => acc + arr.length, 0);
+
+  // Calculate each quadrant's true center (so assembled board fits seamlessly)
+  for (let q = 0; q < 4; q++) {
+    const cells = quadCells[q];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    cells.forEach(({ r, c }) => {
+      const pos = getCellWorldCenter(c, r, cols, rows);
+      minX = Math.min(minX, pos.x);
+      maxX = Math.max(maxX, pos.x);
+      minZ = Math.min(minZ, pos.z);
+      maxZ = Math.max(maxZ, pos.z);
+    });
+    const center = new THREE.Vector3((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+    slotCenters.push({
+      center,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      width: maxX - minX + CELL_SIZE,
+      height: maxZ - minZ + CELL_SIZE,
+      dirX: q % 2 === 0 ? -1 : 1,
+      dirZ: q < 2 ? -1 : 1,
+    });
+  }
+
+  // Create target frames + pieces
+  const sideState = state.sides[state.currentSide];
+  state.gapCurrent = sideState.assembled ? 0 : PUZZLE_GAP;
+
+  for (let q = 0; q < 4; q++) {
+    const qColor = QUADRANT_COLORS[q];
+    const slotInfo = slotCenters[q];
+
+    // --- Target frame (khung mờ cùng màu) ---
+    const frameGroup = new THREE.Group();
+    const fShape = createRoundedRectShape(slotInfo.width + 0.08, slotInfo.height + 0.08, 0.34);
+    const fillGeo = new THREE.ShapeGeometry(fShape);
+    fillGeo.rotateX(-Math.PI / 2);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: qColor.frame,
+      transparent: true,
+      opacity: sideState.assembled ? 0 : 0.16,
+      depthWrite: false,
+    });
+    const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+    fillMesh.position.y = -0.24;
+    frameGroup.add(fillMesh);
+
+    const pts = fShape.getSpacedPoints(48).map((p) => new THREE.Vector3(p.x, -0.22, -p.y));
+    const edgeGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: qColor.frame,
+      transparent: true,
+      opacity: sideState.assembled ? 0 : 0.85,
+    });
+    const edgeLine = new THREE.LineLoop(edgeGeo, edgeMat);
+    frameGroup.add(edgeLine);
+
+    frameGroup.position.set(
+      slotInfo.center.x + slotInfo.dirX * state.gapCurrent,
+      0,
+      slotInfo.center.z + slotInfo.dirZ * state.gapCurrent,
+    );
+    framesGroup.add(frameGroup);
+    frameObjects.push({ index: q, group: frameGroup, fillMat, edgeMat });
+
+    // --- Puzzle piece group ---
+    const pieceGroup = new THREE.Group();
+    const pieceMat = new THREE.MeshStandardMaterial({
+      color: qColor.base,
+      roughness: 0.42,
+      metalness: 0.03,
+    });
+
+    const dragHitMeshes = [];
+    quadCells[q].forEach(({ r, c, key }) => {
+      const worldPos = getCellWorldCenter(c, r, cols, rows);
+      const localX = worldPos.x - slotInfo.center.x;
+      const localZ = worldPos.z - slotInfo.center.z;
+
+      const tile = new THREE.Mesh(tileGeo, pieceMat);
+      tile.position.set(localX, 0, localZ);
+      tile.castShadow = true;
+      tile.receiveShadow = true;
+      tile.userData = { type: 'tile', pieceIndex: q };
+      pieceGroup.add(tile);
+      dragHitMeshes.push(tile);
+
+      // Rainbow bubble color along diagonal
+      const colorDef = RAINBOW_COLORS[(r + c) % RAINBOW_COLORS.length];
+      const isPopped = sideState.popped.has(key);
+
+      const collarMat = new THREE.MeshStandardMaterial({
+        color: qColor.rim,
+        roughness: 0.35,
+        metalness: 0.04,
+      });
+      const collar = new THREE.Mesh(bubbleCollarGeo, collarMat);
+      collar.position.set(localX, BASE_HEIGHT * 0.5 + 0.055, localZ);
+      pieceGroup.add(collar);
+
+      const bMat = new THREE.MeshStandardMaterial({
+        color: isPopped ? colorDef.popped : colorDef.unpopped,
+        roughness: isPopped ? 0.85 : 0.25,
+        metalness: 0.04,
+      });
+      const dome = new THREE.Mesh(bubbleDomeGeo, bMat);
+      const targetScaleY = isPopped ? -0.38 : 1.02;
+      const targetY = isPopped ? BASE_HEIGHT * 0.5 + 0.065 : BASE_HEIGHT * 0.5 + 0.045;
+      dome.scale.set(1, targetScaleY, 1);
+      dome.position.set(localX, targetY, localZ);
+      dome.castShadow = !isPopped;
+      dome.receiveShadow = true;
+      dome.userData = { type: 'bubble', pieceIndex: q, key };
+      pieceGroup.add(dome);
+      dragHitMeshes.push(dome);
+
+      bubbleLookup.push({
+        key,
+        pieceIndex: q,
+        mesh: dome,
+        material: bMat,
+        colorDef,
+        currentScaleY: targetScaleY,
+        targetScaleY,
+        currentY: targetY,
+        targetY,
+      });
+    });
+
+    const curSlotIdx = sideState.slots[q];
+    const startPos = getSlotPosition(curSlotIdx, state.gapCurrent);
+    pieceGroup.position.set(startPos.x, 0, startPos.z);
+
+    piecesGroup.add(pieceGroup);
+    pieceObjects.push({
+      index: q,
+      group: pieceGroup,
+      dragHitMeshes,
+      targetX: startPos.x,
+      targetZ: startPos.z,
+      targetY: 0,
+    });
+  }
+
+  fitCamera();
+  syncUI();
+}
+
+function getSlotPosition(slotIdx, gap) {
+  const s = slotCenters[slotIdx];
+  return {
+    x: s.center.x + s.dirX * gap,
+    z: s.center.z + s.dirZ * gap,
+  };
+}
+
+function syncSideVisualsImmediately() {
+  const sideState = state.sides[state.currentSide];
+  state.gapCurrent = sideState.assembled ? 0 : PUZZLE_GAP;
+
+  for (let q = 0; q < 4; q++) {
+    const slotIdx = sideState.slots[q];
+    const pos = getSlotPosition(slotIdx, state.gapCurrent);
+    const pObj = pieceObjects[q];
+    if (pObj) {
+      pObj.targetX = pos.x;
+      pObj.targetZ = pos.z;
+      pObj.targetY = 0;
+      pObj.group.position.set(pos.x, 0, pos.z);
+    }
+
+    const fObj = frameObjects[q];
+    if (fObj) {
+      const fPos = getSlotPosition(q, state.gapCurrent);
+      fObj.group.position.set(fPos.x, 0, fPos.z);
+      fObj.fillMat.opacity = sideState.assembled ? 0 : 0.16;
+      fObj.edgeMat.opacity = sideState.assembled ? 0 : 0.85;
+    }
+  }
+
+  bubbleLookup.forEach((b) => {
+    const isPopped = sideState.popped.has(b.key);
+    b.targetScaleY = isPopped ? -0.38 : 1.02;
+    b.targetY = isPopped ? BASE_HEIGHT * 0.5 + 0.065 : BASE_HEIGHT * 0.5 + 0.045;
+    b.currentScaleY = b.targetScaleY;
+    b.currentY = b.targetY;
+    b.mesh.scale.set(1, b.currentScaleY, 1);
+    b.mesh.position.y = b.currentY;
+    b.mesh.castShadow = !isPopped;
+    b.material.color.setHex(isPopped ? b.colorDef.popped : b.colorDef.unpopped);
+    b.material.roughness = isPopped ? 0.85 : 0.25;
+  });
+
+  state.hintPieceIndex = -1;
+  state.lastActionTime = performance.now();
+  syncUI();
+}
+
+// ============================================================
+// 8. Tự động căn chỉnh camera vừa khung màn hình
+// ============================================================
+function fitCamera() {
+  const w = Math.max(1, dom.stageContainer.clientWidth);
+  const h = Math.max(1, dom.stageContainer.clientHeight);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+  celebrator.resize();
+
+  const totalW = boardWidth + PUZZLE_GAP * 2 + 1.25;
+  const totalH = boardHeight + PUZZLE_GAP * 2 + 1.35;
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+
+  const distH = (totalH / 2) / Math.tan(vFov / 2);
+  const distW = (totalW / 2) / Math.tan(hFov / 2);
+  const dist = Math.max(distH, distW, 8.2) * 1.06;
+
+  // Gentle 3D tilt so bubbles and lifted pieces read cleanly
+  const tilt = 0.34;
+  camera.position.set(0, Math.cos(tilt) * dist, Math.sin(tilt) * dist);
+  camera.lookAt(0, -0.05, 0);
+}
+
+// ============================================================
+// 9. Đồng hồ & UI cập nhật
+// ============================================================
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function setMessage(text) {
+  dom.messageBox.textContent = text;
+  dom.messageBox.classList.remove('is-bump');
+  // Force reflow to replay tiny pop animation
+  void dom.messageBox.offsetWidth;
+  dom.messageBox.classList.add('is-bump');
+}
+
+function startTimerIfNeeded() {
+  if (!state.timerStarted) {
+    state.timerStarted = true;
+  }
+}
+
+function syncUI() {
+  const sideState = state.sides[state.currentSide];
+  const shape = SHAPES[state.shapeId];
+  const poppedCount = sideState.popped.size;
+  const remaining = Math.max(0, totalBubblesPerSide - poppedCount);
+  const pct = totalBubblesPerSide > 0
+    ? Math.round((poppedCount / totalBubblesPerSide) * 100)
+    : 0;
+
+  dom.popCount.textContent = `${poppedCount} / ${totalBubblesPerSide}`;
+  dom.progressFill.style.width = `${pct}%`;
+  dom.progressPercent.textContent = `${pct}%`;
+  dom.sideBadge.textContent = `MẶT ${state.currentSide} · ${shape.label}`;
+  dom.remainingBadge.textContent = `Còn ${remaining}`;
+  dom.timerValue.textContent = formatTime(state.elapsedSeconds);
+
+  if (!sideState.assembled) {
+    dom.stageHint.textContent = '🧩 Kéo 4 mảnh về đúng khung mờ';
+    dom.canvas.classList.remove('is-pop-mode');
+  } else if (!sideState.completed) {
+    dom.stageHint.textContent = '🫧 Chạm hoặc rê tay để Pop bong bóng!';
+    dom.canvas.classList.add('is-pop-mode');
+  } else {
+    dom.stageHint.textContent =
+      state.sides.A.completed && state.sides.B.completed
+        ? '🏆 Hoàn thành cả hai mặt!'
+        : '🎉 Xong mặt này! Bấm Lật mặt nhé!';
+    dom.canvas.classList.add('is-pop-mode');
+  }
+
+  dom.shapeBtns.forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.shape === state.shapeId);
+  });
+}
+
+// ============================================================
+// 10. Logic gameplay: Ghép mảnh & Bóp bong bóng
+// ============================================================
+function isSideAssembled(sideState) {
+  return sideState.slots.every((slot, idx) => slot === idx);
+}
+
+function snapPieceHome(pieceIndex) {
+  const sideState = state.sides[state.currentSide];
+  const drag = findDragByPiece(pieceIndex);
+  const prevSlot = sideState.slots[pieceIndex];
+  const homeSlot = pieceIndex;
+
+  if (prevSlot === homeSlot) return;
+
+  // Tìm mảnh đang đứng tạm ở ô đích (nếu có) để đổi chỗ
+  const occupantIndex = sideState.slots.findIndex(
+    (s, idx) => idx !== pieceIndex && s === homeSlot,
+  );
+
+  sideState.slots[pieceIndex] = homeSlot;
+  if (occupantIndex !== -1) {
+    sideState.slots[occupantIndex] = prevSlot;
+    const occPos = getSlotPosition(prevSlot, state.gapCurrent);
+    pieceObjects[occupantIndex].targetX = occPos.x;
+    pieceObjects[occupantIndex].targetZ = occPos.z;
+    pieceObjects[occupantIndex].targetY = 0;
+
+    // Nếu mảnh bị đổi chỗ đang được kéo thì cập nhật originSlot của nó
+    const occDrag = findDragByPiece(occupantIndex);
+    if (occDrag) {
+      occDrag.originSlot = prevSlot;
+    }
+  }
+
+  const homePos = getSlotPosition(homeSlot, state.gapCurrent);
+  pieceObjects[pieceIndex].targetX = homePos.x;
+  pieceObjects[pieceIndex].targetZ = homePos.z;
+  pieceObjects[pieceIndex].targetY = 0;
+
+  if (drag) {
+    activeDrags.delete(drag.pointerId);
+    if (activeDrags.size === 0) {
+      dom.canvas.classList.remove('is-dragging');
+    }
+  }
+
+  sound.playSnap();
+  state.hintPieceIndex = -1;
+  state.lastActionTime = performance.now();
+
+  if (isSideAssembled(sideState)) {
+    sideState.assembled = true;
+    state.bounceTimer = 0.45;
+    state.bounceStrength = 0.06;
+    sound.playAssembled();
+    setMessage('🧩 Ghép xong rồi! Giờ thì Pop thôi!');
+    syncUI();
+  } else {
+    setMessage('Giỏi quá! Khớp rồi, ghép tiếp nhé 🌟');
+    syncUI();
+  }
+}
+
+function findDragByPiece(pieceIndex) {
+  for (const [pointerId, info] of activeDrags.entries()) {
+    if (info.pieceIndex === pieceIndex) {
+      return { pointerId, ...info };
+    }
+  }
+  return null;
+}
+
+function popBubble(bubbleObj) {
+  const sideState = state.sides[state.currentSide];
+  if (!sideState.assembled) return;
+  if (sideState.popped.has(bubbleObj.key)) return;
+
+  startTimerIfNeeded();
+  sideState.popped.add(bubbleObj.key);
+  state.lastActionTime = performance.now();
+
+  bubbleObj.targetScaleY = -0.38;
+  bubbleObj.targetY = BASE_HEIGHT * 0.5 + 0.065;
+  bubbleObj.mesh.castShadow = false;
+  bubbleObj.material.color.setHex(bubbleObj.colorDef.popped);
+  bubbleObj.material.roughness = 0.85;
+
+  const poppedCount = sideState.popped.size;
+  sound.playPop(poppedCount % 6);
+
+  if (poppedCount === totalBubblesPerSide) {
+    sideState.completed = true;
+    const bothDone = state.sides.A.completed && state.sides.B.completed;
+    state.bounceTimer = bothDone ? 1.15 : 0.75;
+    state.bounceStrength = bothDone ? 0.1 : 0.075;
+
+    if (bothDone) {
+      sound.playAllComplete();
+      setMessage('🏆 Đỉnh quá Mango! Đã Pop hết cả hai mặt. Bấm Chơi lại nhé!');
+      celebrator.show({ isAllComplete: true });
+    } else {
+      sound.playSideComplete();
+      setMessage('🎉 Tuyệt vời Mango! Đã Pop hết mặt này. Lật mặt để chơi tiếp nhé!');
+      celebrator.show({ isAllComplete: false });
+    }
+  } else if (poppedCount % 6 === 0) {
+    const praise = MILESTONE_PRAISES[Math.floor(Math.random() * MILESTONE_PRAISES.length)];
+    setMessage(praise);
+  } else {
+    setMessage('Pop! 🫧 Chạm thêm bong bóng nữa nhé!');
+  }
+
+  syncUI();
+}
+
+// ============================================================
+// 11. Xử lý con trỏ đa chạm (Pointer Events)
+// ============================================================
+function clientToNdc(clientX, clientY) {
+  const rect = dom.canvas.getBoundingClientRect();
+  return {
+    x: ((clientX - rect.left) / rect.width) * 2 - 1,
+    y: -((clientY - rect.top) / rect.height) * 2 + 1,
+  };
+}
+
+function hitTestPoint(ndcX, ndcY, targets) {
+  pointerNdc.set(ndcX, ndcY);
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObjects(targets, false);
+  return hits.length > 0 ? hits[0] : null;
+}
+
+function getPlanePoint(ndcX, ndcY) {
+  pointerNdc.set(ndcX, ndcY);
+  raycaster.setFromCamera(pointerNdc, camera);
+  if (raycaster.ray.intersectPlane(dragPlane, intersectPoint)) {
+    return intersectPoint;
+  }
+  return null;
+}
+
+function clampToVisibleBounds(x, z) {
+  const maxX = boardWidth * 0.52 + PUZZLE_GAP + 0.6;
+  const maxZ = boardHeight * 0.52 + PUZZLE_GAP + 0.55;
+  return {
+    x: THREE.MathUtils.clamp(x, -maxX, maxX),
+    z: THREE.MathUtils.clamp(z, -maxZ, maxZ),
+  };
+}
+
+function getAllHitMeshes() {
+  const list = [];
+  pieceObjects.forEach((p) => {
+    p.dragHitMeshes.forEach((m) => list.push(m));
+  });
+  return list;
+}
+
+function getBubbleMeshes() {
+  return bubbleLookup.map((b) => b.mesh);
+}
+
+function handlePointerDown(e) {
+  if (state.flipping) return;
+  sound.ensureContext();
+  state.lastActionTime = performance.now();
+
+  const ndc = clientToNdc(e.clientX, e.clientY);
+  const sideState = state.sides[state.currentSide];
+
+  if (!sideState.assembled) {
+    // Puzzle mode: pick a piece
+    const hit = hitTestPoint(ndc.x, ndc.y, getAllHitMeshes());
+    if (!hit) return;
+    const pieceIndex = hit.object.userData.pieceIndex;
+    if (pieceIndex === undefined) return;
+
+    // Không cho kéo mảnh đã nằm đúng ô rồi
+    if (sideState.slots[pieceIndex] === pieceIndex) return;
+    // Không cho hai ngón kéo cùng 1 mảnh
+    if (findDragByPiece(pieceIndex)) return;
+
+    const pt = getPlanePoint(ndc.x, ndc.y);
+    if (!pt) return;
+
+    startTimerIfNeeded();
+    dom.canvas.setPointerCapture?.(e.pointerId);
+    dom.canvas.classList.add('is-dragging');
+
+    const pObj = pieceObjects[pieceIndex];
+    activeDrags.set(e.pointerId, {
+      pieceIndex,
+      offsetX: pObj.group.position.x - pt.x,
+      offsetZ: pObj.group.position.z - pt.z,
+      originSlot: sideState.slots[pieceIndex],
+    });
+    pObj.targetY = 0.65; // Nhấc cao mảnh đang cầm
+    state.hintPieceIndex = -1;
+  } else {
+    // Pop mode: tap or start continuous swipe
+    dom.canvas.setPointerCapture?.(e.pointerId);
+    activePops.set(e.pointerId, { lastX: ndc.x, lastY: ndc.y });
+    tryPopAtNdc(ndc.x, ndc.y);
+  }
+}
+
+function tryPopAtNdc(ndcX, ndcY) {
+  const hit = hitTestPoint(ndcX, ndcY, getBubbleMeshes());
+  if (!hit) return;
+  const key = hit.object.userData.key;
+  const bObj = bubbleLookup.find((b) => b.key === key);
+  if (bObj) popBubble(bObj);
+}
+
+function handlePointerMove(e) {
+  if (state.flipping) return;
+  const ndc = clientToNdc(e.clientX, e.clientY);
+
+  if (activeDrags.has(e.pointerId)) {
+    state.lastActionTime = performance.now();
+    const drag = activeDrags.get(e.pointerId);
+    const pt = getPlanePoint(ndc.x, ndc.y);
+    if (!pt) return;
+
+    const clamped = clampToVisibleBounds(pt.x + drag.offsetX, pt.z + drag.offsetZ);
+    const pObj = pieceObjects[drag.pieceIndex];
+    pObj.targetX = clamped.x;
+    pObj.targetZ = clamped.z;
+    pObj.group.position.x = clamped.x;
+    pObj.group.position.z = clamped.z;
+
+    // Tự hút khi kéo gần khung đích (vùng hút rộng cho bé dễ thao tác)
+    const homePos = getSlotPosition(drag.pieceIndex, state.gapCurrent);
+    const dist = Math.hypot(clamped.x - homePos.x, clamped.z - homePos.z);
+    const snapRadius = CELL_SIZE * 1.45;
+    if (dist <= snapRadius) {
+      snapPieceHome(drag.pieceIndex);
+    }
+    return;
+  }
+
+  if (activePops.has(e.pointerId)) {
+    const prev = activePops.get(e.pointerId);
+    const dist = Math.hypot(ndc.x - prev.lastX, ndc.y - prev.lastY);
+    const steps = Math.max(1, Math.min(10, Math.ceil(dist / 0.03)));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = prev.lastX + (ndc.x - prev.lastX) * t;
+      const sy = prev.lastY + (ndc.y - prev.lastY) * t;
+      tryPopAtNdc(sx, sy);
+    }
+    prev.lastX = ndc.x;
+    prev.lastY = ndc.y;
+  }
+}
+
+function handlePointerUp(e) {
+  if (activeDrags.has(e.pointerId)) {
+    const drag = activeDrags.get(e.pointerId);
+    const pObj = pieceObjects[drag.pieceIndex];
+    const sideState = state.sides[state.currentSide];
+
+    // Thả sai chỗ: tự quay về ô cũ
+    const slotPos = getSlotPosition(sideState.slots[drag.pieceIndex], state.gapCurrent);
+    pObj.targetX = slotPos.x;
+    pObj.targetZ = slotPos.z;
+    pObj.targetY = 0;
+
+    activeDrags.delete(e.pointerId);
+    if (activeDrags.size === 0) {
+      dom.canvas.classList.remove('is-dragging');
+    }
+  }
+
+  activePops.delete(e.pointerId);
+}
+
+dom.canvas.addEventListener('pointerdown', handlePointerDown);
+dom.canvas.addEventListener('pointermove', handlePointerMove);
+dom.canvas.addEventListener('pointerup', handlePointerUp);
+dom.canvas.addEventListener('pointercancel', handlePointerUp);
+dom.canvas.addEventListener('pointerleave', handlePointerUp);
+
+// ============================================================
+// 12. Điều khiển: Lật mặt, Chơi lại, Chọn hình, Loa, Phím tắt
+// ============================================================
+function flipSide() {
+  if (state.flipping) return;
+  sound.ensureContext();
+  activeDrags.clear();
+  activePops.clear();
+  dom.canvas.classList.remove('is-dragging');
+
+  state.flipping = true;
+  state.flipProgress = 0;
+  state.flipSwapped = false;
+  state.flipTargetSide = state.currentSide === 'A' ? 'B' : 'A';
+  state.hintPieceIndex = -1;
+  state.lastActionTime = performance.now();
+}
+
+function resetGame(newShapeId = state.shapeId) {
+  sound.ensureContext();
+  state.shapeId = newShapeId;
+  state.currentSide = 'A';
+  state.sides = {
+    A: createSideState(),
+    B: createSideState(),
+  };
+  state.timerStarted = false;
+  state.elapsedSeconds = 0;
+  state.flipping = false;
+  state.flipProgress = 0;
+  state.bounceTimer = 0;
+  state.hintPieceIndex = -1;
+  state.lastActionTime = performance.now();
+  boardRoot.rotation.y = 0;
+  boardRoot.scale.set(1, 1, 1);
+
+  celebrator.hide();
+  buildBoard();
+  setMessage('Sẵn sàng chưa Mango? Ghép 4 mảnh lại trước nhé! 🧩');
+}
+
+dom.flipBtn.addEventListener('click', flipSide);
+dom.resetBtn.addEventListener('click', () => resetGame());
+
+dom.shapeBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.shape;
+    if (!target || !SHAPES[target]) return;
+    resetGame(target);
+  });
+});
+
+dom.soundToggle.addEventListener('click', () => {
+  const next = !sound.enabled;
+  sound.setEnabled(next);
+  dom.soundToggle.setAttribute('aria-pressed', String(next));
+  dom.soundIcon.textContent = next ? '🔊' : '🔇';
+  if (next) sound.playSnap();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  const key = e.key.toLowerCase();
+  if (key === 'f') {
+    flipSide();
+  } else if (key === 'r') {
+    resetGame();
+  }
+});
+
+window.addEventListener('resize', fitCamera);
+
+// ============================================================
+// 13. Vòng lặp hoạt ảnh chính
+// ============================================================
+let lastFrame = performance.now();
+let lastTimerWhole = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+
+  // Đồng hồ (chạy từ lần kéo mảnh / bóp đầu tiên, không dừng khi hoàn thành theo mô tả)
+  if (state.timerStarted) {
+    state.elapsedSeconds += dt;
+    const whole = Math.floor(state.elapsedSeconds);
+    if (whole !== lastTimerWhole) {
+      lastTimerWhole = whole;
+      dom.timerValue.textContent = formatTime(state.elapsedSeconds);
+    }
+  }
+
+  const sideState = state.sides[state.currentSide];
+
+  // Lật mặt 3D
+  if (state.flipping) {
+    state.flipProgress += dt * 2.5;
+    if (state.flipProgress >= 0.5 && !state.flipSwapped) {
+      state.flipSwapped = true;
+      state.currentSide = state.flipTargetSide;
+      syncSideVisualsImmediately();
+    }
+    if (state.flipProgress >= 1) {
+      state.flipping = false;
+      state.flipProgress = 0;
+      boardRoot.rotation.y = 0;
+    } else {
+      const eased = 0.5 - 0.5 * Math.cos(state.flipProgress * Math.PI);
+      const angle = state.flipProgress < 0.5
+        ? eased * Math.PI
+        : -(1 - eased) * Math.PI;
+      boardRoot.rotation.y = angle;
+    }
+  }
+
+  // Hiệu ứng nảy phồng khi hoàn thành
+  if (state.bounceTimer > 0) {
+    state.bounceTimer = Math.max(0, state.bounceTimer - dt);
+    const pulse = 1 + Math.sin(now * 0.022) * state.bounceStrength * Math.min(1, state.bounceTimer * 2);
+    boardRoot.scale.set(pulse, pulse, pulse);
+  } else {
+    boardRoot.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 10));
+  }
+
+  // Thu hẹp khoảng cách 4 mảnh khi ghép xong
+  const desiredGap = sideState.assembled ? 0 : PUZZLE_GAP;
+  if (Math.abs(state.gapCurrent - desiredGap) > 0.001) {
+    state.gapCurrent = THREE.MathUtils.lerp(state.gapCurrent, desiredGap, Math.min(1, dt * 8));
+    for (let q = 0; q < 4; q++) {
+      const fPos = getSlotPosition(q, state.gapCurrent);
+      frameObjects[q].group.position.set(fPos.x, 0, fPos.z);
+      if (sideState.assembled) {
+        const pPos = getSlotPosition(q, state.gapCurrent);
+        pieceObjects[q].targetX = pPos.x;
+        pieceObjects[q].targetZ = pPos.z;
+      }
+    }
+  }
+
+  // Gợi ý tự động sau ~2.5s không thao tác khi đang ghép mảnh
+  if (!sideState.assembled && activeDrags.size === 0 && !state.flipping) {
+    if (now - state.lastActionTime > 2500) {
+      if (state.hintPieceIndex === -1 || sideState.slots[state.hintPieceIndex] === state.hintPieceIndex) {
+        const unplaced = [0, 1, 2, 3].filter((idx) => sideState.slots[idx] !== idx);
+        if (unplaced.length > 0) {
+          state.hintPieceIndex = unplaced[Math.floor(Math.random() * unplaced.length)];
+        }
+      }
+    } else {
+      state.hintPieceIndex = -1;
+    }
+  }
+
+  // Cập nhật vị trí từng mảnh ghép
+  const lerpRate = Math.min(1, dt * 14);
+  for (let q = 0; q < pieceObjects.length; q++) {
+    const pObj = pieceObjects[q];
+    const isDragged = Boolean(findDragByPiece(q));
+
+    if (!isDragged) {
+      pObj.group.position.x = THREE.MathUtils.lerp(pObj.group.position.x, pObj.targetX, lerpRate);
+      pObj.group.position.z = THREE.MathUtils.lerp(pObj.group.position.z, pObj.targetZ, lerpRate);
+    }
+
+    let desiredY = pObj.targetY;
+    if (q === state.hintPieceIndex && !isDragged && !sideState.assembled) {
+      desiredY = Math.abs(Math.sin(now * 0.008)) * 0.34;
+    }
+    pObj.group.position.y = THREE.MathUtils.lerp(pObj.group.position.y, desiredY, lerpRate);
+
+    // Cập nhật khung đích mờ
+    const fObj = frameObjects[q];
+    if (sideState.assembled) {
+      fObj.fillMat.opacity = THREE.MathUtils.lerp(fObj.fillMat.opacity, 0, Math.min(1, dt * 8));
+      fObj.edgeMat.opacity = THREE.MathUtils.lerp(fObj.edgeMat.opacity, 0, Math.min(1, dt * 8));
+    } else {
+      const beingDragged = Boolean(findDragByPiece(q));
+      const isHinted = q === state.hintPieceIndex;
+      const isPlaced = sideState.slots[q] === q;
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.009);
+
+      let targetFill = isPlaced ? 0.06 : 0.14;
+      let targetEdge = isPlaced ? 0.25 : 0.72;
+      if (beingDragged) {
+        targetFill = 0.38;
+        targetEdge = 1.0;
+      } else if (isHinted) {
+        targetFill = 0.16 + pulse * 0.24;
+        targetEdge = 0.6 + pulse * 0.4;
+      }
+
+      fObj.fillMat.opacity = THREE.MathUtils.lerp(fObj.fillMat.opacity, targetFill, lerpRate);
+      fObj.edgeMat.opacity = THREE.MathUtils.lerp(fObj.edgeMat.opacity, targetEdge, lerpRate);
+    }
+  }
+
+  // Hoạt ảnh bóp bong bóng
+  const bubbleRate = Math.min(1, dt * 18);
+  for (let i = 0; i < bubbleLookup.length; i++) {
+    const b = bubbleLookup[i];
+    if (Math.abs(b.currentScaleY - b.targetScaleY) > 0.002) {
+      b.currentScaleY = THREE.MathUtils.lerp(b.currentScaleY, b.targetScaleY, bubbleRate);
+      b.currentY = THREE.MathUtils.lerp(b.currentY, b.targetY, bubbleRate);
+      b.mesh.scale.y = b.currentScaleY;
+      b.mesh.position.y = b.currentY;
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Khởi động!
+buildBoard();
+requestAnimationFrame(animate);
