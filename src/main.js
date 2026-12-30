@@ -121,11 +121,65 @@ class SoundEngine {
     this.voiceBuffers = {};
     this.voicePromises = {};
     this.currentVoiceSource = null;
+    this.cachedSafariVoice = null;
+    this.voiceMode = this.loadVoiceMode(); // 'neural' (1: Hoài My) | 'safari' (3: Safari)
     this.voiceUrls = {
       assembled: './audio/assembled.mp3',
       side_complete: './audio/side_complete.mp3',
       all_complete: './audio/all_complete.mp3',
     };
+    this.voiceTexts = {
+      assembled: 'Ghép xong rồi! Giờ thì bóp bong bóng thôi nào Mango ơi!',
+      side_complete: 'Tuyệt vời Mango ơi! Con bóp hết mặt này rồi nè! Lật mặt để chơi tiếp nha!',
+      all_complete: 'Đỉnh quá Mango ơi! Con bóp hết cả hai mặt luôn rồi! Hoan hô! Bấm chơi lại nha!',
+    };
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.pickVietnameseVoice();
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        this.pickVietnameseVoice();
+      });
+    }
+  }
+
+  loadVoiceMode() {
+    try {
+      const saved = window.localStorage.getItem('mango_popit_voice_mode');
+      return saved === 'safari' ? 'safari' : 'neural';
+    } catch {
+      return 'neural';
+    }
+  }
+
+  setVoiceMode(mode) {
+    this.voiceMode = mode === 'safari' ? 'safari' : 'neural';
+    try {
+      window.localStorage.setItem('mango_popit_voice_mode', this.voiceMode);
+    } catch {
+      // ignore
+    }
+    this.stopSpeech();
+  }
+
+  pickVietnameseVoice() {
+    if (!('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const viVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('vi'));
+    if (viVoices.length === 0) {
+      this.cachedSafariVoice = null;
+      return null;
+    }
+
+    const byName = (regex) => viVoices.find((v) => regex.test(`${v.name || ''} ${v.voiceURI || ''}`));
+
+    this.cachedSafariVoice =
+      byName(/voice\s*3|can\s*tho|cần\s*thơ/i) ||
+      byName(/siri/i) ||
+      byName(/enhanced|premium|nâng cao/i) ||
+      viVoices.find((v) => v.lang.toLowerCase() === 'vi-vn') ||
+      viVoices[0];
+
+    return this.cachedSafariVoice;
   }
 
   ensureContext() {
@@ -176,16 +230,50 @@ class SoundEngine {
       }
       this.currentVoiceSource = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  speakSafari(text) {
+    if (!this.enabled) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'vi-VN';
+      utter.rate = 0.96;
+      utter.pitch = 1.0; // Giữ pitch tự nhiên để giọng Linh trên iOS không bị chói
+      utter.volume = 1;
+      const voice = this.cachedSafariVoice || this.pickVietnameseVoice();
+      if (voice) {
+        utter.voice = voice;
+      }
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore
+    }
   }
 
   playVoiceClip(key, { delayMs = 0 } = {}) {
     if (!this.enabled) return;
     const ctx = this.ensureContext();
-    if (!ctx) return;
 
     clearTimeout(this.speakTimer);
     const start = async () => {
       if (!this.enabled) return;
+
+      if (this.voiceMode === 'safari') {
+        const text = this.voiceTexts[key];
+        if (text) this.speakSafari(text);
+        return;
+      }
+
+      if (!ctx) return;
       try {
         let buffer = this.voiceBuffers[key];
         if (!buffer && this.voicePromises[key]) {
@@ -215,7 +303,9 @@ class SoundEngine {
         this.currentVoiceSource = source;
         source.start(0);
       } catch {
-        // Fallback nếu không giải mã được
+        // Fallback sang giọng Safari nếu không giải mã được MP3
+        const text = this.voiceTexts[key];
+        if (text) this.speakSafari(text);
       }
     };
 
@@ -363,6 +453,9 @@ const dom = {
   bannerEmoji: document.getElementById('celebrate-emoji'),
   bannerTitle: document.getElementById('celebrate-title'),
   bannerSubtitle: document.getElementById('celebrate-subtitle'),
+  voiceToggle: document.getElementById('voice-toggle'),
+  voiceIcon: document.getElementById('voice-icon'),
+  voiceLabel: document.getElementById('voice-label'),
   soundToggle: document.getElementById('sound-toggle'),
   soundIcon: document.getElementById('sound-icon'),
   popCount: document.getElementById('pop-count'),
@@ -1201,6 +1294,36 @@ dom.shapeBtns.forEach((btn) => {
     if (!target || !SHAPES[target]) return;
     resetGame(target);
   });
+});
+
+function syncVoiceButton() {
+  if (!dom.voiceToggle) return;
+  const isSafari = sound.voiceMode === 'safari';
+  dom.voiceToggle.classList.toggle('is-safari', isSafari);
+  dom.voiceIcon.textContent = isSafari ? '🗣️' : '🎙️';
+  dom.voiceLabel.textContent = isSafari ? 'Safari' : 'Hoài My';
+  dom.voiceToggle.setAttribute(
+    'aria-label',
+    isSafari ? 'Đang dùng giọng Safari. Bấm để đổi sang Hoài My.' : 'Đang dùng giọng Hoài My. Bấm để đổi sang Safari.',
+  );
+}
+
+syncVoiceButton();
+
+dom.voiceToggle?.addEventListener('click', () => {
+  const nextMode = sound.voiceMode === 'neural' ? 'safari' : 'neural';
+  sound.setVoiceMode(nextMode);
+  syncVoiceButton();
+  if (sound.enabled) {
+    sound.ensureContext();
+    sound.playSnap();
+    sound.playVoiceClip('assembled', { delayMs: 120 });
+  }
+  setMessage(
+    nextMode === 'neural'
+      ? '🎙️ Đã chọn giọng 1: Hoài My (miền Nam tự nhiên)!'
+      : '🗣️ Đã chọn giọng 3: Safari (giọng máy, pitch chuẩn)!',
+  );
 });
 
 dom.soundToggle.addEventListener('click', () => {
