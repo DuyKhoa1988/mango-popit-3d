@@ -117,25 +117,15 @@ class SoundEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
-    this.speechUnlocked = false;
-    this.cachedVoice = null;
     this.speakTimer = null;
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.pickVietnameseVoice();
-      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
-        this.pickVietnameseVoice();
-      });
-    }
-  }
-
-  pickVietnameseVoice() {
-    if (!('speechSynthesis' in window)) return null;
-    const voices = window.speechSynthesis.getVoices() || [];
-    const exact = voices.find((v) => v.lang && v.lang.toLowerCase() === 'vi-vn');
-    const partial = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('vi'));
-    this.cachedVoice = exact || partial || null;
-    return this.cachedVoice;
+    this.voiceBuffers = {};
+    this.voicePromises = {};
+    this.currentVoiceSource = null;
+    this.voiceUrls = {
+      assembled: './audio/assembled.mp3',
+      side_complete: './audio/side_complete.mp3',
+      all_complete: './audio/all_complete.mp3',
+    };
   }
 
   ensureContext() {
@@ -148,18 +138,25 @@ class SoundEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-    if (!this.speechUnlocked && 'speechSynthesis' in window) {
-      this.speechUnlocked = true;
-      try {
-        // Mở khóa speechSynthesis trên iOS/iPadOS Safari từ thao tác chạm đầu tiên
-        const warmUp = new SpeechSynthesisUtterance('');
-        warmUp.volume = 0;
-        window.speechSynthesis.speak(warmUp);
-      } catch {
-        // Bỏ qua nếu trình duyệt không cho phép
-      }
-    }
+    this.preloadVoices();
     return this.ctx;
+  }
+
+  preloadVoices() {
+    if (!this.ctx) return;
+    Object.keys(this.voiceUrls).forEach((key) => {
+      if (this.voiceBuffers[key] || this.voicePromises[key]) return;
+      this.voicePromises[key] = fetch(this.voiceUrls[key])
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => (buf && this.ctx ? this.ctx.decodeAudioData(buf) : null))
+        .then((decoded) => {
+          if (decoded) {
+            this.voiceBuffers[key] = decoded;
+          }
+          return decoded;
+        })
+        .catch(() => null);
+    });
   }
 
   setEnabled(value) {
@@ -171,45 +168,61 @@ class SoundEngine {
 
   stopSpeech() {
     clearTimeout(this.speakTimer);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (this.currentVoiceSource) {
       try {
-        window.speechSynthesis.cancel();
+        this.currentVoiceSource.stop();
       } catch {
         // ignore
       }
+      this.currentVoiceSource = null;
     }
   }
 
-  speak(text, { delayMs = 0, interrupt = true } = {}) {
+  playVoiceClip(key, { delayMs = 0 } = {}) {
     if (!this.enabled) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
 
     clearTimeout(this.speakTimer);
-    const run = () => {
+    const start = async () => {
       if (!this.enabled) return;
       try {
-        if (interrupt) {
-          window.speechSynthesis.cancel();
+        let buffer = this.voiceBuffers[key];
+        if (!buffer && this.voicePromises[key]) {
+          buffer = await this.voicePromises[key];
         }
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = 'vi-VN';
-        utter.rate = 0.96;
-        utter.pitch = 1.12;
-        utter.volume = 1;
-        const voice = this.cachedVoice || this.pickVietnameseVoice();
-        if (voice) {
-          utter.voice = voice;
+        if (!buffer || !this.enabled || !this.ctx) return;
+
+        if (this.currentVoiceSource) {
+          try {
+            this.currentVoiceSource.stop();
+          } catch {
+            // ignore
+          }
         }
-        window.speechSynthesis.speak(utter);
+
+        const source = this.ctx.createBufferSource();
+        const gain = this.ctx.createGain();
+        source.buffer = buffer;
+        gain.gain.value = 1.05;
+        source.connect(gain);
+        gain.connect(this.ctx.destination);
+        source.onended = () => {
+          if (this.currentVoiceSource === source) {
+            this.currentVoiceSource = null;
+          }
+        };
+        this.currentVoiceSource = source;
+        source.start(0);
       } catch {
-        // ignore
+        // Fallback nếu không giải mã được
       }
     };
 
     if (delayMs > 0) {
-      this.speakTimer = setTimeout(run, delayMs);
+      this.speakTimer = setTimeout(start, delayMs);
     } else {
-      run();
+      start();
     }
   }
 
@@ -290,23 +303,19 @@ class SoundEngine {
   playAssembled() {
     // 2 nốt vui vẻ khi ghép xong
     this.playNotes([523.25, 783.99], 0.11, 0.26);
-    this.speak('Ghép xong rồi! Giờ thì bóp bong bóng thôi nào Mango ơi!', { delayMs: 220 });
+    this.playVoiceClip('assembled', { delayMs: 220 });
   }
 
   playSideComplete() {
     // 4 nốt khi xong một mặt
     this.playNotes([523.25, 659.25, 783.99, 1046.5], 0.11, 0.34);
-    this.speak('Tuyệt vời Mango ơi! Con đã bóp hết mặt này rồi! Lật mặt để chơi tiếp nhé!', {
-      delayMs: 380,
-    });
+    this.playVoiceClip('side_complete', { delayMs: 360 });
   }
 
   playAllComplete() {
     // 7 nốt khi xong cả hai mặt
     this.playNotes([523.25, 659.25, 783.99, 1046.5, 987.77, 1046.5, 1318.5], 0.1, 0.36);
-    this.speak('Đỉnh quá Mango ơi! Con đã bóp hết cả hai mặt rồi! Hoan hô! Bấm chơi lại nhé!', {
-      delayMs: 650,
-    });
+    this.playVoiceClip('all_complete', { delayMs: 620 });
   }
 }
 
