@@ -1079,13 +1079,52 @@ function isSideAssembled(sideState) {
   return sideState.placed.size === 4;
 }
 
+let iosHapticLabel = null;
+function getIosHapticLabel() {
+  if (iosHapticLabel) return iosHapticLabel;
+  if (typeof document === 'undefined' || !document.body) return null;
+
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent || '') ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIOS) return null;
+
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.id = 'ios-haptic-switch';
+  input.setAttribute('switch', '');
+  input.setAttribute('aria-hidden', 'true');
+  input.tabIndex = -1;
+  input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+
+  const label = document.createElement('label');
+  label.htmlFor = input.id;
+  label.setAttribute('aria-hidden', 'true');
+  label.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+
+  document.body.appendChild(input);
+  document.body.appendChild(label);
+  iosHapticLabel = label;
+  return iosHapticLabel;
+}
+
 function triggerHaptic(pattern) {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
       navigator.vibrate(pattern);
+      return;
     } catch {
-      // Bỏ qua nếu trình duyệt chặn rung (ví dụ Safari iOS/iPadOS)
+      // Thử fallback iOS bên dưới
     }
+  }
+
+  // Fallback mẹo WebKit trên iOS 17.4+ / 18+: bấm label gắn với <input type="checkbox" switch>
+  try {
+    const label = getIosHapticLabel();
+    if (label) {
+      label.click();
+    }
+  } catch {
+    // Bỏ qua nếu thiết bị không hỗ trợ
   }
 }
 
