@@ -1354,6 +1354,14 @@ function animate(now) {
   renderer.render(scene, camera);
 }
 
+// Hiển thị phiên bản ở chân trang
+const versionEl = document.getElementById('app-version');
+if (versionEl) {
+  const ver = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+  const built = typeof __BUILD_TIME__ !== 'undefined' ? ` · ${__BUILD_TIME__}` : '';
+  versionEl.textContent = `v${ver}${built}`;
+}
+
 // Khởi động!
 buildBoard();
 requestAnimationFrame(animate);

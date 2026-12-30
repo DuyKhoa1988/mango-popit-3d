@@ -517,6 +517,15 @@ body {
   margin: 0;
 }
 
+.footer-version {
+  margin-top: 2px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-soft);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Responsive <= 520px */
 @media (max-width: 520px) {
   .app-shell {
