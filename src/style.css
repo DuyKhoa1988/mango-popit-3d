@@ -505,6 +505,42 @@ body {
   box-shadow: 0 2px 0 #d9646b, 0 4px 10px rgba(255, 136, 128, 0.22);
 }
 
+.btn-flip.is-pulse {
+  animation: cta-pulse-flip 0.95s ease-in-out infinite;
+}
+
+.btn-reset.is-pulse {
+  animation: cta-pulse-reset 0.95s ease-in-out infinite;
+}
+
+@keyframes cta-pulse-flip {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+    box-shadow: 0 6px 0 #5b6cd9, 0 0 0 0 rgba(125, 114, 255, 0.65), 0 12px 24px rgba(111, 134, 255, 0.35);
+  }
+  50% {
+    transform: scale(1.07) translateY(-2px);
+    filter: brightness(1.12);
+    box-shadow: 0 8px 0 #5b6cd9, 0 0 0 12px rgba(125, 114, 255, 0), 0 16px 32px rgba(111, 134, 255, 0.55);
+  }
+}
+
+@keyframes cta-pulse-reset {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+    box-shadow: 0 6px 0 #d9646b, 0 0 0 0 rgba(255, 134, 152, 0.7), 0 12px 24px rgba(255, 136, 128, 0.35);
+  }
+  50% {
+    transform: scale(1.07) translateY(-2px);
+    filter: brightness(1.12);
+    box-shadow: 0 8px 0 #d9646b, 0 0 0 12px rgba(255, 134, 152, 0), 0 16px 32px rgba(255, 136, 128, 0.55);
+  }
+}
+
 /* 7. Message box */
 .message-box {
   margin: 0 auto;

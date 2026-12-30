@@ -1062,6 +1062,11 @@ function syncUI() {
     dom.canvas.classList.add('is-pop-mode');
   }
 
+  const shouldPulseFlip = state.currentSide === 'A' && state.sides.A.completed && !state.sides.B.completed;
+  const shouldPulseReset = state.sides.A.completed && state.sides.B.completed;
+  dom.flipBtn.classList.toggle('is-pulse', shouldPulseFlip);
+  dom.resetBtn.classList.toggle('is-pulse', shouldPulseReset);
+
   dom.shapeBtns.forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.shape === state.shapeId);
   });
