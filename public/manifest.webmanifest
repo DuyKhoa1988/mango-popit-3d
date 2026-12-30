@@ -1,0 +1,26 @@
+{
+  "name": "Mango Pop It 3D",
+  "short_name": "Mango Pop It",
+  "description": "Bóp bong bóng, vui mỗi ngày! Game đồ chơi fidget Pop It dạng 3D kết hợp ghép hình cho bé.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fff1f7",
+  "theme_color": "#ff9ec4",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
