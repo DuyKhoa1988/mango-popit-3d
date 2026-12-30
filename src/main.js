@@ -539,7 +539,7 @@ const shadowPlane = new THREE.Mesh(
   new THREE.ShadowMaterial({ opacity: 0.13 }),
 );
 shadowPlane.rotation.x = -Math.PI / 2;
-shadowPlane.position.y = -0.32;
+shadowPlane.position.y = -0.52;
 shadowPlane.receiveShadow = true;
 scene.add(shadowPlane);
 
@@ -547,8 +547,10 @@ scene.add(shadowPlane);
 const boardRoot = new THREE.Group();
 scene.add(boardRoot);
 
+const baseTrayGroup = new THREE.Group();
 const framesGroup = new THREE.Group();
 const piecesGroup = new THREE.Group();
+boardRoot.add(baseTrayGroup);
 boardRoot.add(framesGroup);
 boardRoot.add(piecesGroup);
 
@@ -574,6 +576,9 @@ const pointerNdc = new THREE.Vector2();
 const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
 const intersectPoint = new THREE.Vector3();
 
+const PARK_SCALE = 0.84;
+const SNAP_RADIUS = CELL_SIZE * 1.95;
+
 // ============================================================
 // 6. Trạng thái game
 // ============================================================
@@ -594,12 +599,13 @@ const state = {
   flipTargetSide: 'A',
   bounceTimer: 0,
   bounceStrength: 0,
-  gapCurrent: PUZZLE_GAP,
+  gapCurrent: 0,
 };
 
 function createSideState() {
   return {
-    slots: createDerangement(), // slots[pieceIdx] = currentSlotIdx
+    slots: createDerangement(), // slots[pieceIdx] = outer parking spot index (0..3)
+    placed: new Set(),          // piece indices already snapped into the base tray
     assembled: false,
     popped: new Set(),
     completed: false,
@@ -607,16 +613,18 @@ function createSideState() {
 }
 
 // Runtime 3D objects for current board
-let pieceObjects = []; // [{ index, group, homeCenter, slotCenters, dragHitMeshes, bubbles, baseY, offsetY, bouncePhase }]
-let frameObjects = []; // [{ index, group, fillMat, edgeMat }]
+let pieceObjects = []; // [{ index, group, dragHitMeshes, targetX, targetZ, targetY, targetScale }]
+let frameObjects = []; // [{ index, group, fillMat, glowMat, edgeMat }]
 let bubbleLookup = []; // [{ key, pieceIndex, mesh, material, colorDef, currentScaleY, targetScaleY, currentY, targetY }]
-let slotCenters = []; // 4 Vector3 positions for the 4 quadrants
+let slotCenters = [];  // 4 home quadrant descriptors on the base tray
+let parkCenters = [];  // 4 outer parking Vector3 positions around the base tray
+let layoutBounds = { w: 12, h: 10 };
 let totalBubblesPerSide = 36;
 let boardWidth = 6;
 let boardHeight = 6;
 
 // Multi-touch interaction maps
-const activeDrags = new Map(); // pointerId -> { pieceIndex, offsetX, offsetZ, originSlot }
+const activeDrags = new Map(); // pointerId -> { pieceIndex, offsetX, offsetZ, isOverTarget }
 const activePops = new Map();  // pointerId -> { lastX, lastY }
 
 // ============================================================
@@ -655,7 +663,93 @@ function getCellWorldCenter(col, row, cols, rows) {
   return new THREE.Vector3(x, 0, z);
 }
 
+function computeParkingPositions() {
+  const aspect = Math.max(0.5, (dom.stageContainer.clientWidth || 600) / Math.max(1, dom.stageContainer.clientHeight || 400));
+  const isLandscape = aspect >= 1.1;
+
+  let maxHalfW = 1.5;
+  let maxHalfH = 1.5;
+  slotCenters.forEach((s) => {
+    maxHalfW = Math.max(maxHalfW, (s.width * PARK_SCALE) / 2);
+    maxHalfH = Math.max(maxHalfH, (s.height * PARK_SCALE) / 2);
+  });
+
+  const trayHalfW = (boardWidth + 0.72) / 2;
+  const trayHalfH = (boardHeight + 0.72) / 2;
+
+  if (isLandscape) {
+    // 2 mảnh bên trái, 2 mảnh bên phải bàn base
+    const sideX = trayHalfW + maxHalfW + 0.85;
+    const rowZ = maxHalfH + 0.36;
+    parkCenters = [
+      { x: -sideX, z: -rowZ }, // slot 0: trên - trái
+      { x: sideX, z: -rowZ },  // slot 1: trên - phải
+      { x: -sideX, z: rowZ },  // slot 2: dưới - trái
+      { x: sideX, z: rowZ },   // slot 3: dưới - phải
+    ];
+    layoutBounds = {
+      w: (sideX + maxHalfW + 0.55) * 2,
+      h: Math.max(trayHalfH, rowZ + maxHalfH) * 2 + 0.8,
+    };
+  } else {
+    // Màn hình dọc (iPhone / iPad dọc): 2 mảnh phía trên, 2 mảnh phía dưới bàn base
+    const colX = maxHalfW + 0.52;
+    const sideZ = trayHalfH + maxHalfH + 0.72;
+    parkCenters = [
+      { x: -colX, z: -sideZ }, // slot 0: trên - trái
+      { x: colX, z: -sideZ },  // slot 1: trên - phải
+      { x: -colX, z: sideZ },  // slot 2: dưới - trái
+      { x: colX, z: sideZ },   // slot 3: dưới - phải
+    ];
+    layoutBounds = {
+      w: Math.max(trayHalfW, colX + maxHalfW) * 2 + 0.7,
+      h: (sideZ + maxHalfH + 0.55) * 2,
+    };
+  }
+}
+
+function buildBaseTray() {
+  clearGroup(baseTrayGroup);
+
+  const trayW = boardWidth + 0.74;
+  const trayH = boardHeight + 0.74;
+
+  // Đế bàn base bo tròn màu trắng kem pastel
+  const trayShape = createRoundedRectShape(trayW, trayH, 0.55);
+  const trayGeo = new THREE.ExtrudeGeometry(trayShape, {
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.06,
+    bevelSegments: 5,
+  });
+  trayGeo.rotateX(Math.PI / 2);
+  trayGeo.translate(0, -0.25, 0);
+
+  const trayMat = new THREE.MeshStandardMaterial({
+    color: 0xfbf7ff,
+    roughness: 0.48,
+    metalness: 0.02,
+  });
+  const trayMesh = new THREE.Mesh(trayGeo, trayMat);
+  trayMesh.receiveShadow = true;
+  trayMesh.castShadow = true;
+  baseTrayGroup.add(trayMesh);
+
+  // Đường viền nhẹ bên trong bàn base
+  const innerShape = createRoundedRectShape(boardWidth + 0.28, boardHeight + 0.28, 0.4);
+  const innerPts = innerShape.getSpacedPoints(64).map((p) => new THREE.Vector3(p.x, -0.185, -p.y));
+  const innerGeo = new THREE.BufferGeometry().setFromPoints(innerPts);
+  const innerMat = new THREE.LineBasicMaterial({
+    color: 0xdcc7f2,
+    transparent: true,
+    opacity: 0.85,
+  });
+  baseTrayGroup.add(new THREE.LineLoop(innerGeo, innerMat));
+}
+
 function buildBoard() {
+  clearGroup(baseTrayGroup);
   clearGroup(framesGroup);
   clearGroup(piecesGroup);
   activeDrags.clear();
@@ -671,6 +765,9 @@ function buildBoard() {
   boardWidth = cols * CELL_SIZE;
   boardHeight = rows * CELL_SIZE;
 
+  // Dựng bàn base ở chính giữa
+  buildBaseTray();
+
   // Group cells by quadrant
   const quadCells = [[], [], [], []];
   for (let r = 0; r < rows; r++) {
@@ -684,7 +781,7 @@ function buildBoard() {
 
   totalBubblesPerSide = quadCells.reduce((acc, arr) => acc + arr.length, 0);
 
-  // Calculate each quadrant's true center (so assembled board fits seamlessly)
+  // Calculate each quadrant's true center on the base tray
   for (let q = 0; q < 4; q++) {
     const cells = quadCells[q];
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -709,46 +806,59 @@ function buildBoard() {
     });
   }
 
-  // Create target frames + pieces
+  // Tính 4 vị trí chờ xung quanh bàn base
+  computeParkingPositions();
+
   const sideState = state.sides[state.currentSide];
-  state.gapCurrent = sideState.assembled ? 0 : PUZZLE_GAP;
+  state.gapCurrent = 0;
 
   for (let q = 0; q < 4; q++) {
     const qColor = QUADRANT_COLORS[q];
     const slotInfo = slotCenters[q];
+    const isPlaced = sideState.placed.has(q);
 
-    // --- Target frame (khung mờ cùng màu) ---
+    // --- Vùng sáng dưới bàn base (quadrant pad) ---
     const frameGroup = new THREE.Group();
-    const fShape = createRoundedRectShape(slotInfo.width + 0.08, slotInfo.height + 0.08, 0.34);
+    const fShape = createRoundedRectShape(slotInfo.width + 0.04, slotInfo.height + 0.04, 0.3);
     const fillGeo = new THREE.ShapeGeometry(fShape);
     fillGeo.rotateX(-Math.PI / 2);
     const fillMat = new THREE.MeshBasicMaterial({
       color: qColor.frame,
       transparent: true,
-      opacity: sideState.assembled ? 0 : 0.16,
+      opacity: sideState.assembled || isPlaced ? 0 : 0.2,
       depthWrite: false,
     });
     const fillMesh = new THREE.Mesh(fillGeo, fillMat);
-    fillMesh.position.y = -0.24;
+    fillMesh.position.y = -0.18;
     frameGroup.add(fillMesh);
 
-    const pts = fShape.getSpacedPoints(48).map((p) => new THREE.Vector3(p.x, -0.22, -p.y));
+    // Quầng sáng rộng hơn nằm dưới đáy khi rê mảnh gần đúng ô
+    const glowShape = createRoundedRectShape(slotInfo.width + 0.34, slotInfo.height + 0.34, 0.42);
+    const glowGeo = new THREE.ShapeGeometry(glowShape);
+    glowGeo.rotateX(-Math.PI / 2);
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: qColor.frame,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+    glowMesh.position.y = -0.175;
+    frameGroup.add(glowMesh);
+
+    const pts = fShape.getSpacedPoints(48).map((p) => new THREE.Vector3(p.x, -0.165, -p.y));
     const edgeGeo = new THREE.BufferGeometry().setFromPoints(pts);
     const edgeMat = new THREE.LineBasicMaterial({
       color: qColor.frame,
       transparent: true,
-      opacity: sideState.assembled ? 0 : 0.85,
+      opacity: sideState.assembled || isPlaced ? 0 : 0.85,
     });
     const edgeLine = new THREE.LineLoop(edgeGeo, edgeMat);
     frameGroup.add(edgeLine);
 
-    frameGroup.position.set(
-      slotInfo.center.x + slotInfo.dirX * state.gapCurrent,
-      0,
-      slotInfo.center.z + slotInfo.dirZ * state.gapCurrent,
-    );
+    frameGroup.position.set(slotInfo.center.x, 0, slotInfo.center.z);
     framesGroup.add(frameGroup);
-    frameObjects.push({ index: q, group: frameGroup, fillMat, edgeMat });
+    frameObjects.push({ index: q, group: frameGroup, fillMat, glowMat, edgeMat });
 
     // --- Puzzle piece group ---
     const pieceGroup = new THREE.Group();
@@ -814,9 +924,13 @@ function buildBoard() {
       });
     });
 
-    const curSlotIdx = sideState.slots[q];
-    const startPos = getSlotPosition(curSlotIdx, state.gapCurrent);
+    const startPos = isPlaced
+      ? { x: slotInfo.center.x, z: slotInfo.center.z }
+      : getParkPosition(sideState.slots[q]);
+    const startScale = isPlaced ? 1 : PARK_SCALE;
+
     pieceGroup.position.set(startPos.x, 0, startPos.z);
+    pieceGroup.scale.setScalar(startScale);
 
     piecesGroup.add(pieceGroup);
     pieceObjects.push({
@@ -826,6 +940,7 @@ function buildBoard() {
       targetX: startPos.x,
       targetZ: startPos.z,
       targetY: 0,
+      targetScale: startScale,
     });
   }
 
@@ -833,35 +948,47 @@ function buildBoard() {
   syncUI();
 }
 
-function getSlotPosition(slotIdx, gap) {
+function getSlotPosition(slotIdx) {
   const s = slotCenters[slotIdx];
   return {
-    x: s.center.x + s.dirX * gap,
-    z: s.center.z + s.dirZ * gap,
+    x: s.center.x,
+    z: s.center.z,
   };
+}
+
+function getParkPosition(parkIdx) {
+  const p = parkCenters[parkIdx] || { x: 0, z: 0 };
+  return { x: p.x, z: p.z };
 }
 
 function syncSideVisualsImmediately() {
   const sideState = state.sides[state.currentSide];
-  state.gapCurrent = sideState.assembled ? 0 : PUZZLE_GAP;
+  state.gapCurrent = 0;
 
   for (let q = 0; q < 4; q++) {
-    const slotIdx = sideState.slots[q];
-    const pos = getSlotPosition(slotIdx, state.gapCurrent);
+    const isPlaced = sideState.placed.has(q);
+    const pos = isPlaced
+      ? getSlotPosition(q)
+      : getParkPosition(sideState.slots[q]);
+    const scale = isPlaced ? 1 : PARK_SCALE;
+
     const pObj = pieceObjects[q];
     if (pObj) {
       pObj.targetX = pos.x;
       pObj.targetZ = pos.z;
       pObj.targetY = 0;
+      pObj.targetScale = scale;
       pObj.group.position.set(pos.x, 0, pos.z);
+      pObj.group.scale.setScalar(scale);
     }
 
     const fObj = frameObjects[q];
     if (fObj) {
-      const fPos = getSlotPosition(q, state.gapCurrent);
+      const fPos = getSlotPosition(q);
       fObj.group.position.set(fPos.x, 0, fPos.z);
-      fObj.fillMat.opacity = sideState.assembled ? 0 : 0.16;
-      fObj.edgeMat.opacity = sideState.assembled ? 0 : 0.85;
+      fObj.fillMat.opacity = sideState.assembled || isPlaced ? 0 : 0.2;
+      fObj.glowMat.opacity = 0;
+      fObj.edgeMat.opacity = sideState.assembled || isPlaced ? 0 : 0.85;
     }
   }
 
@@ -894,19 +1021,33 @@ function fitCamera() {
   renderer.setSize(w, h, false);
   celebrator.resize();
 
-  const totalW = boardWidth + PUZZLE_GAP * 2 + 1.25;
-  const totalH = boardHeight + PUZZLE_GAP * 2 + 1.35;
+  if (slotCenters.length === 4) {
+    computeParkingPositions();
+    const sideState = state.sides[state.currentSide];
+    for (let q = 0; q < 4; q++) {
+      if (!sideState.placed.has(q) && !findDragByPiece(q) && pieceObjects[q]) {
+        const parkPos = getParkPosition(sideState.slots[q]);
+        pieceObjects[q].targetX = parkPos.x;
+        pieceObjects[q].targetZ = parkPos.z;
+      }
+    }
+  }
+
+  const sideState = state.sides[state.currentSide];
+  const totalW = sideState.assembled ? boardWidth + 1.9 : layoutBounds.w;
+  const totalH = sideState.assembled ? boardHeight + 1.9 : layoutBounds.h;
+
   const vFov = THREE.MathUtils.degToRad(camera.fov);
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
 
   const distH = (totalH / 2) / Math.tan(vFov / 2);
   const distW = (totalW / 2) / Math.tan(hFov / 2);
-  const dist = Math.max(distH, distW, 8.2) * 1.06;
+  const dist = Math.max(distH, distW, 8.6) * 1.04;
 
-  // Gentle 3D tilt so bubbles and lifted pieces read cleanly
+  // Gentle 3D tilt so bubbles, base tray, and lifted pieces read cleanly
   const tilt = 0.34;
   camera.position.set(0, Math.cos(tilt) * dist, Math.sin(tilt) * dist);
-  camera.lookAt(0, -0.05, 0);
+  camera.lookAt(0, -0.08, 0);
 }
 
 // ============================================================
@@ -950,7 +1091,7 @@ function syncUI() {
   dom.timerValue.textContent = formatTime(state.elapsedSeconds);
 
   if (!sideState.assembled) {
-    dom.stageHint.textContent = '🧩 Kéo 4 mảnh về đúng khung mờ';
+    dom.stageHint.textContent = '🧩 Kéo mảnh vào bàn base rồi thả tay!';
     dom.canvas.classList.remove('is-pop-mode');
   } else if (!sideState.completed) {
     dom.stageHint.textContent = '🫧 Chạm hoặc rê tay để Pop bong bóng!';
@@ -972,48 +1113,21 @@ function syncUI() {
 // 10. Logic gameplay: Ghép mảnh & Bóp bong bóng
 // ============================================================
 function isSideAssembled(sideState) {
-  return sideState.slots.every((slot, idx) => slot === idx);
+  return sideState.placed.size === 4;
 }
 
 function snapPieceHome(pieceIndex) {
   const sideState = state.sides[state.currentSide];
-  const drag = findDragByPiece(pieceIndex);
-  const prevSlot = sideState.slots[pieceIndex];
-  const homeSlot = pieceIndex;
+  if (sideState.placed.has(pieceIndex)) return;
 
-  if (prevSlot === homeSlot) return;
+  sideState.placed.add(pieceIndex);
 
-  // Tìm mảnh đang đứng tạm ở ô đích (nếu có) để đổi chỗ
-  const occupantIndex = sideState.slots.findIndex(
-    (s, idx) => idx !== pieceIndex && s === homeSlot,
-  );
-
-  sideState.slots[pieceIndex] = homeSlot;
-  if (occupantIndex !== -1) {
-    sideState.slots[occupantIndex] = prevSlot;
-    const occPos = getSlotPosition(prevSlot, state.gapCurrent);
-    pieceObjects[occupantIndex].targetX = occPos.x;
-    pieceObjects[occupantIndex].targetZ = occPos.z;
-    pieceObjects[occupantIndex].targetY = 0;
-
-    // Nếu mảnh bị đổi chỗ đang được kéo thì cập nhật originSlot của nó
-    const occDrag = findDragByPiece(occupantIndex);
-    if (occDrag) {
-      occDrag.originSlot = prevSlot;
-    }
-  }
-
-  const homePos = getSlotPosition(homeSlot, state.gapCurrent);
-  pieceObjects[pieceIndex].targetX = homePos.x;
-  pieceObjects[pieceIndex].targetZ = homePos.z;
-  pieceObjects[pieceIndex].targetY = 0;
-
-  if (drag) {
-    activeDrags.delete(drag.pointerId);
-    if (activeDrags.size === 0) {
-      dom.canvas.classList.remove('is-dragging');
-    }
-  }
+  const homePos = getSlotPosition(pieceIndex);
+  const pObj = pieceObjects[pieceIndex];
+  pObj.targetX = homePos.x;
+  pObj.targetZ = homePos.z;
+  pObj.targetY = 0;
+  pObj.targetScale = 1;
 
   sound.playSnap();
   state.hintPieceIndex = -1;
@@ -1021,13 +1135,14 @@ function snapPieceHome(pieceIndex) {
 
   if (isSideAssembled(sideState)) {
     sideState.assembled = true;
-    state.bounceTimer = 0.45;
+    state.bounceTimer = 0.5;
     state.bounceStrength = 0.06;
     sound.playAssembled();
     setMessage('🧩 Ghép xong rồi! Giờ thì Pop thôi!');
+    fitCamera();
     syncUI();
   } else {
-    setMessage('Giỏi quá! Khớp rồi, ghép tiếp nhé 🌟');
+    setMessage('Giỏi quá! Khớp vào bàn rồi, ghép tiếp nhé 🌟');
     syncUI();
   }
 }
@@ -1112,8 +1227,8 @@ function getPlanePoint(ndcX, ndcY) {
 }
 
 function clampToVisibleBounds(x, z) {
-  const maxX = boardWidth * 0.52 + PUZZLE_GAP + 0.6;
-  const maxZ = boardHeight * 0.52 + PUZZLE_GAP + 0.55;
+  const maxX = Math.max(boardWidth, layoutBounds.w) * 0.52;
+  const maxZ = Math.max(boardHeight, layoutBounds.h) * 0.52;
   return {
     x: THREE.MathUtils.clamp(x, -maxX, maxX),
     z: THREE.MathUtils.clamp(z, -maxZ, maxZ),
@@ -1141,14 +1256,14 @@ function handlePointerDown(e) {
   const sideState = state.sides[state.currentSide];
 
   if (!sideState.assembled) {
-    // Puzzle mode: pick a piece
+    // Puzzle mode: pick an unplaced piece
     const hit = hitTestPoint(ndc.x, ndc.y, getAllHitMeshes());
     if (!hit) return;
     const pieceIndex = hit.object.userData.pieceIndex;
     if (pieceIndex === undefined) return;
 
-    // Không cho kéo mảnh đã nằm đúng ô rồi
-    if (sideState.slots[pieceIndex] === pieceIndex) return;
+    // Không cho kéo mảnh đã gắn vào bàn base rồi
+    if (sideState.placed.has(pieceIndex)) return;
     // Không cho hai ngón kéo cùng 1 mảnh
     if (findDragByPiece(pieceIndex)) return;
 
@@ -1160,13 +1275,17 @@ function handlePointerDown(e) {
     dom.canvas.classList.add('is-dragging');
 
     const pObj = pieceObjects[pieceIndex];
+    const homePos = getSlotPosition(pieceIndex);
+    const dist = Math.hypot(pObj.group.position.x - homePos.x, pObj.group.position.z - homePos.z);
+
     activeDrags.set(e.pointerId, {
       pieceIndex,
       offsetX: pObj.group.position.x - pt.x,
       offsetZ: pObj.group.position.z - pt.z,
-      originSlot: sideState.slots[pieceIndex],
+      isOverTarget: dist <= SNAP_RADIUS,
     });
     pObj.targetY = 0.65; // Nhấc cao mảnh đang cầm
+    pObj.targetScale = 1.0; // Phóng về đúng kích thước bàn base khi cầm
     state.hintPieceIndex = -1;
   } else {
     // Pop mode: tap or start continuous swipe
@@ -1201,13 +1320,10 @@ function handlePointerMove(e) {
     pObj.group.position.x = clamped.x;
     pObj.group.position.z = clamped.z;
 
-    // Tự hút khi kéo gần khung đích (vùng hút rộng cho bé dễ thao tác)
-    const homePos = getSlotPosition(drag.pieceIndex, state.gapCurrent);
+    // Rê gần đúng vị trí trên bàn base -> làm sáng rực dưới base để báo hiệu thả tay!
+    const homePos = getSlotPosition(drag.pieceIndex);
     const dist = Math.hypot(clamped.x - homePos.x, clamped.z - homePos.z);
-    const snapRadius = CELL_SIZE * 1.45;
-    if (dist <= snapRadius) {
-      snapPieceHome(drag.pieceIndex);
-    }
+    drag.isOverTarget = dist <= SNAP_RADIUS;
     return;
   }
 
@@ -1232,15 +1348,24 @@ function handlePointerUp(e) {
     const pObj = pieceObjects[drag.pieceIndex];
     const sideState = state.sides[state.currentSide];
 
-    // Thả sai chỗ: tự quay về ô cũ
-    const slotPos = getSlotPosition(sideState.slots[drag.pieceIndex], state.gapCurrent);
-    pObj.targetX = slotPos.x;
-    pObj.targetZ = slotPos.z;
-    pObj.targetY = 0;
-
     activeDrags.delete(e.pointerId);
     if (activeDrags.size === 0) {
       dom.canvas.classList.remove('is-dragging');
+    }
+
+    const homePos = getSlotPosition(drag.pieceIndex);
+    const dist = Math.hypot(pObj.group.position.x - homePos.x, pObj.group.position.z - homePos.z);
+
+    if (dist <= SNAP_RADIUS) {
+      // Thả mảnh gần đúng ô -> tự động hút gọn vào bàn base!
+      snapPieceHome(drag.pieceIndex);
+    } else {
+      // Thả ngoài vùng -> bay nhẹ về vị trí chờ xung quanh bàn base
+      const parkPos = getParkPosition(sideState.slots[drag.pieceIndex]);
+      pObj.targetX = parkPos.x;
+      pObj.targetZ = parkPos.z;
+      pObj.targetY = 0;
+      pObj.targetScale = PARK_SCALE;
     }
   }
 
@@ -1389,6 +1514,7 @@ function animate(now) {
       state.flipSwapped = true;
       state.currentSide = state.flipTargetSide;
       syncSideVisualsImmediately();
+      fitCamera();
     }
     if (state.flipProgress >= 1) {
       state.flipping = false;
@@ -1412,26 +1538,11 @@ function animate(now) {
     boardRoot.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 10));
   }
 
-  // Thu hẹp khoảng cách 4 mảnh khi ghép xong
-  const desiredGap = sideState.assembled ? 0 : PUZZLE_GAP;
-  if (Math.abs(state.gapCurrent - desiredGap) > 0.001) {
-    state.gapCurrent = THREE.MathUtils.lerp(state.gapCurrent, desiredGap, Math.min(1, dt * 8));
-    for (let q = 0; q < 4; q++) {
-      const fPos = getSlotPosition(q, state.gapCurrent);
-      frameObjects[q].group.position.set(fPos.x, 0, fPos.z);
-      if (sideState.assembled) {
-        const pPos = getSlotPosition(q, state.gapCurrent);
-        pieceObjects[q].targetX = pPos.x;
-        pieceObjects[q].targetZ = pPos.z;
-      }
-    }
-  }
-
   // Gợi ý tự động sau ~2.5s không thao tác khi đang ghép mảnh
   if (!sideState.assembled && activeDrags.size === 0 && !state.flipping) {
     if (now - state.lastActionTime > 2500) {
-      if (state.hintPieceIndex === -1 || sideState.slots[state.hintPieceIndex] === state.hintPieceIndex) {
-        const unplaced = [0, 1, 2, 3].filter((idx) => sideState.slots[idx] !== idx);
+      if (state.hintPieceIndex === -1 || sideState.placed.has(state.hintPieceIndex)) {
+        const unplaced = [0, 1, 2, 3].filter((idx) => !sideState.placed.has(idx));
         if (unplaced.length > 0) {
           state.hintPieceIndex = unplaced[Math.floor(Math.random() * unplaced.length)];
         }
@@ -1441,45 +1552,61 @@ function animate(now) {
     }
   }
 
-  // Cập nhật vị trí từng mảnh ghép
+  // Cập nhật vị trí, kích thước & vùng sáng dưới bàn base cho từng mảnh ghép
   const lerpRate = Math.min(1, dt * 14);
   for (let q = 0; q < pieceObjects.length; q++) {
     const pObj = pieceObjects[q];
-    const isDragged = Boolean(findDragByPiece(q));
+    const dragInfo = findDragByPiece(q);
+    const isDragged = Boolean(dragInfo);
+    const isPlaced = sideState.placed.has(q);
 
     if (!isDragged) {
       pObj.group.position.x = THREE.MathUtils.lerp(pObj.group.position.x, pObj.targetX, lerpRate);
       pObj.group.position.z = THREE.MathUtils.lerp(pObj.group.position.z, pObj.targetZ, lerpRate);
     }
 
+    const nextScale = THREE.MathUtils.lerp(pObj.group.scale.x, pObj.targetScale, lerpRate);
+    pObj.group.scale.setScalar(nextScale);
+
     let desiredY = pObj.targetY;
-    if (q === state.hintPieceIndex && !isDragged && !sideState.assembled) {
+    if (q === state.hintPieceIndex && !isDragged && !sideState.assembled && !isPlaced) {
       desiredY = Math.abs(Math.sin(now * 0.008)) * 0.34;
     }
     pObj.group.position.y = THREE.MathUtils.lerp(pObj.group.position.y, desiredY, lerpRate);
 
-    // Cập nhật khung đích mờ
+    // Cập nhật ánh sáng dưới bàn base
     const fObj = frameObjects[q];
-    if (sideState.assembled) {
-      fObj.fillMat.opacity = THREE.MathUtils.lerp(fObj.fillMat.opacity, 0, Math.min(1, dt * 8));
-      fObj.edgeMat.opacity = THREE.MathUtils.lerp(fObj.edgeMat.opacity, 0, Math.min(1, dt * 8));
+    if (sideState.assembled || isPlaced) {
+      fObj.fillMat.opacity = THREE.MathUtils.lerp(fObj.fillMat.opacity, 0, Math.min(1, dt * 10));
+      fObj.glowMat.opacity = THREE.MathUtils.lerp(fObj.glowMat.opacity, 0, Math.min(1, dt * 10));
+      fObj.edgeMat.opacity = THREE.MathUtils.lerp(fObj.edgeMat.opacity, 0, Math.min(1, dt * 10));
     } else {
-      const beingDragged = Boolean(findDragByPiece(q));
       const isHinted = q === state.hintPieceIndex;
-      const isPlaced = sideState.slots[q] === q;
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.009);
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.01);
 
-      let targetFill = isPlaced ? 0.06 : 0.14;
-      let targetEdge = isPlaced ? 0.25 : 0.72;
-      if (beingDragged) {
-        targetFill = 0.38;
+      let targetFill = 0.18;
+      let targetGlow = 0;
+      let targetEdge = 0.82;
+
+      if (dragInfo && dragInfo.isOverTarget) {
+        // Rê gần đúng ô -> sáng rực rỡ dưới bàn base!
+        targetFill = 0.56 + pulse * 0.18;
+        targetGlow = 0.42 + pulse * 0.22;
+        targetEdge = 1.0;
+      } else if (dragInfo) {
+        // Đang cầm mảnh -> ô đích sáng dịu để gợi ý hướng kéo
+        targetFill = 0.28 + pulse * 0.12;
+        targetGlow = 0.12;
         targetEdge = 1.0;
       } else if (isHinted) {
-        targetFill = 0.16 + pulse * 0.24;
-        targetEdge = 0.6 + pulse * 0.4;
+        // Gợi ý tự động sau 2,5 giây
+        targetFill = 0.18 + pulse * 0.26;
+        targetGlow = 0.1 + pulse * 0.18;
+        targetEdge = 0.65 + pulse * 0.35;
       }
 
       fObj.fillMat.opacity = THREE.MathUtils.lerp(fObj.fillMat.opacity, targetFill, lerpRate);
+      fObj.glowMat.opacity = THREE.MathUtils.lerp(fObj.glowMat.opacity, targetGlow, lerpRate);
       fObj.edgeMat.opacity = THREE.MathUtils.lerp(fObj.edgeMat.opacity, targetEdge, lerpRate);
     }
   }
