@@ -714,44 +714,70 @@ function buildBoard() {
     const slotInfo = slotCenters[q];
     const isPlaced = sideState.placed.has(q);
 
-    // --- Vùng sáng dưới bàn base (quadrant pad) ---
+    // --- Vùng sáng dưới bàn base khớp đúng hình dạng từng ô của mảnh ---
     const frameGroup = new THREE.Group();
-    const fShape = createRoundedRectShape(slotInfo.width + 0.04, slotInfo.height + 0.04, 0.3);
-    const fillGeo = new THREE.ShapeGeometry(fShape);
-    fillGeo.rotateX(-Math.PI / 2);
+
     const fillMat = new THREE.MeshBasicMaterial({
       color: qColor.frame,
       transparent: true,
-      opacity: sideState.assembled || isPlaced ? 0 : 0.2,
+      opacity: sideState.assembled || isPlaced ? 0 : 0.22,
       depthWrite: false,
     });
-    const fillMesh = new THREE.Mesh(fillGeo, fillMat);
-    fillMesh.position.y = -0.18;
-    frameGroup.add(fillMesh);
-
-    // Quầng sáng rộng hơn nằm dưới đáy khi rê mảnh gần đúng ô
-    const glowShape = createRoundedRectShape(slotInfo.width + 0.34, slotInfo.height + 0.34, 0.42);
-    const glowGeo = new THREE.ShapeGeometry(glowShape);
-    glowGeo.rotateX(-Math.PI / 2);
     const glowMat = new THREE.MeshBasicMaterial({
       color: qColor.frame,
       transparent: true,
       opacity: 0,
       depthWrite: false,
     });
-    const glowMesh = new THREE.Mesh(glowGeo, glowMat);
-    glowMesh.position.y = -0.175;
-    frameGroup.add(glowMesh);
-
-    const pts = fShape.getSpacedPoints(48).map((p) => new THREE.Vector3(p.x, -0.165, -p.y));
-    const edgeGeo = new THREE.BufferGeometry().setFromPoints(pts);
     const edgeMat = new THREE.LineBasicMaterial({
       color: qColor.frame,
       transparent: true,
       opacity: sideState.assembled || isPlaced ? 0 : 0.85,
     });
-    const edgeLine = new THREE.LineLoop(edgeGeo, edgeMat);
-    frameGroup.add(edgeLine);
+
+    const cellFillShape = createRoundedRectShape(CELL_SIZE * 0.98, CELL_SIZE * 0.98, 0.24);
+    const cellFillGeo = new THREE.ShapeGeometry(cellFillShape);
+    cellFillGeo.rotateX(-Math.PI / 2);
+
+    const cellGlowShape = createRoundedRectShape(CELL_SIZE * 1.24, CELL_SIZE * 1.24, 0.32);
+    const cellGlowGeo = new THREE.ShapeGeometry(cellGlowShape);
+    cellGlowGeo.rotateX(-Math.PI / 2);
+
+    const cellEdgePts = cellFillShape
+      .getSpacedPoints(32)
+      .map((p) => new THREE.Vector3(p.x, 0, -p.y));
+    const cellEdgeGeo = new THREE.BufferGeometry().setFromPoints(cellEdgePts);
+
+    const ringPts = [];
+    const ringSegs = 28;
+    const ringRadius = BUBBLE_RADIUS * 0.72;
+    for (let i = 0; i < ringSegs; i++) {
+      const a = (i / ringSegs) * Math.PI * 2;
+      ringPts.push(new THREE.Vector3(Math.cos(a) * ringRadius, 0, Math.sin(a) * ringRadius));
+    }
+    const guideRingGeo = new THREE.BufferGeometry().setFromPoints(ringPts);
+
+    quadCells[q].forEach(({ r, c }) => {
+      const worldPos = getCellWorldCenter(c, r, cols, rows);
+      const localX = worldPos.x - slotInfo.center.x;
+      const localZ = worldPos.z - slotInfo.center.z;
+
+      const glowCell = new THREE.Mesh(cellGlowGeo, glowMat);
+      glowCell.position.set(localX, -0.184, localZ);
+      frameGroup.add(glowCell);
+
+      const fillCell = new THREE.Mesh(cellFillGeo, fillMat);
+      fillCell.position.set(localX, -0.18, localZ);
+      frameGroup.add(fillCell);
+
+      const edgeCell = new THREE.LineLoop(cellEdgeGeo, edgeMat);
+      edgeCell.position.set(localX, -0.172, localZ);
+      frameGroup.add(edgeCell);
+
+      const ringCell = new THREE.LineLoop(guideRingGeo, edgeMat);
+      ringCell.position.set(localX, -0.172, localZ);
+      frameGroup.add(ringCell);
+    });
 
     frameGroup.position.set(slotInfo.center.x, 0, slotInfo.center.z);
     framesGroup.add(frameGroup);
