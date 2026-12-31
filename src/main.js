@@ -457,14 +457,18 @@ scene.add(boardRoot);
 const baseTrayGroup = new THREE.Group();
 const framesGroup = new THREE.Group();
 const piecesGroup = new THREE.Group();
+const fxGroup = new THREE.Group();
 boardRoot.add(baseTrayGroup);
 boardRoot.add(framesGroup);
 boardRoot.add(piecesGroup);
+boardRoot.add(fxGroup);
 
 // Shared geometries
 const bubbleDomeGeo = new THREE.SphereGeometry(BUBBLE_RADIUS, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55);
 const bubbleCollarGeo = new THREE.TorusGeometry(BUBBLE_RADIUS * 0.99, 0.045, 10, 28);
 bubbleCollarGeo.rotateX(Math.PI / 2);
+const popRingGeo = new THREE.RingGeometry(BUBBLE_RADIUS * 0.72, BUBBLE_RADIUS * 1.02, 28);
+popRingGeo.rotateX(-Math.PI / 2);
 
 const tileShape = createRoundedRectShape(CELL_SIZE * 0.98, CELL_SIZE * 0.98, 0.24);
 const tileGeo = new THREE.ExtrudeGeometry(tileShape, {
@@ -520,10 +524,13 @@ function createSideState() {
 }
 
 // Runtime 3D objects for current board
-let pieceObjects = []; // [{ index, group, dragHitMeshes, targetX, targetZ, targetY, targetScale }]
+let pieceObjects = []; // [{ index, group, dragHitMeshes, targetX, targetZ, targetY, targetScale, vx, vy, vz, scaleVel, squish, squishVel, rotX, rotZ, prevDragX, prevDragZ }]
 let frameObjects = []; // [{ index, group, fillMat, glowMat, edgeMat }]
-let bubbleLookup = []; // [{ key, pieceIndex, colorIndex, mesh, material, colorDef, currentScaleY, targetScaleY, currentY, targetY }]
+let bubbleLookup = []; // [{ key, r, c, pieceIndex, colorIndex, mesh, material, colorDef, currentScaleY, targetScaleY, currentY, targetY, scaleYVel, yVel, ripple, rippleVel }]
+let activeRings = [];  // [{ mesh, mat, age, maxAge, startScale, endScale }]
 let baseTrayMat = null;
+let flipThudOffset = 0;
+let flipThudVel = 0;
 let slotCenters = [];  // 4 home quadrant descriptors on the base tray
 let parkCenters = [];  // 4 outer parking Vector3 positions around the base tray
 let layoutBounds = { w: 12, h: 10 };
@@ -534,6 +541,41 @@ let boardHeight = 6;
 // Multi-touch interaction maps
 const activeDrags = new Map(); // pointerId -> { pieceIndex, offsetX, offsetZ, isOverTarget }
 const activePops = new Map();  // pointerId -> { lastX, lastY }
+
+// Helper tích phân lò xo – giảm chấn (frame-rate independent spring-damper)
+function stepSpring(val, vel, target, stiffness, damping, dt) {
+  const force = (target - val) * stiffness;
+  const nextVel = (vel + force * dt) * Math.max(0, 1 - damping * dt);
+  const nextVal = val + nextVel * dt;
+  return [nextVal, nextVel];
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function spawnPopRing(x, y, z, colorHex, { startScale = 0.85, endScale = 2.15, duration = 0.34, opacity = 0.72 } = {}) {
+  if (prefersReducedMotion()) return;
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(popRingGeo, mat);
+  mesh.position.set(x, y, z);
+  mesh.scale.setScalar(startScale);
+  fxGroup.add(mesh);
+  activeRings.push({
+    mesh,
+    mat,
+    age: 0,
+    maxAge: duration,
+    startScale,
+    endScale,
+    baseOpacity: opacity,
+  });
+}
 
 // ============================================================
 // 7. Dựng bảng 3D cho hình dạng hiện tại
@@ -660,6 +702,8 @@ function buildBoard() {
   clearGroup(baseTrayGroup);
   clearGroup(framesGroup);
   clearGroup(piecesGroup);
+  clearGroup(fxGroup);
+  activeRings = [];
   activeDrags.clear();
   activePops.clear();
 
@@ -848,6 +892,8 @@ function buildBoard() {
 
       bubbleLookup.push({
         key,
+        r,
+        c,
         pieceIndex: q,
         colorIndex,
         mesh: dome,
@@ -857,6 +903,10 @@ function buildBoard() {
         targetScaleY,
         currentY: targetY,
         targetY,
+        scaleYVel: 0,
+        yVel: 0,
+        ripple: 0,
+        rippleVel: 0,
       });
     });
 
@@ -877,6 +927,19 @@ function buildBoard() {
       targetZ: startPos.z,
       targetY: 0,
       targetScale: startScale,
+      currentScale: startScale,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      scaleVel: 0,
+      squish: 0,
+      squishVel: 0,
+      rotX: 0,
+      rotZ: 0,
+      rotXVel: 0,
+      rotZVel: 0,
+      prevDragX: startPos.x,
+      prevDragZ: startPos.z,
     });
   }
 
@@ -931,7 +994,19 @@ function syncSideVisualsImmediately() {
       pObj.targetZ = pos.z;
       pObj.targetY = 0;
       pObj.targetScale = scale;
+      pObj.currentScale = scale;
+      pObj.vx = 0;
+      pObj.vy = 0;
+      pObj.vz = 0;
+      pObj.scaleVel = 0;
+      pObj.squish = 0;
+      pObj.squishVel = 0;
+      pObj.rotX = 0;
+      pObj.rotZ = 0;
+      pObj.rotXVel = 0;
+      pObj.rotZVel = 0;
       pObj.group.position.set(pos.x, 0, pos.z);
+      pObj.group.rotation.set(0, 0, 0);
       pObj.group.scale.setScalar(scale);
     }
 
@@ -1151,6 +1226,16 @@ function snapPieceHome(pieceIndex) {
   pObj.targetZ = homePos.z;
   pObj.targetY = 0;
   pObj.targetScale = 1;
+  pObj.vy -= 2.4;
+  pObj.squishVel = -4.6;
+
+  const qColor = QUADRANT_COLORS[pieceIndex];
+  spawnPopRing(homePos.x, 0.34, homePos.z, qColor.frame, {
+    startScale: 1.4,
+    endScale: 4.2,
+    duration: 0.42,
+    opacity: 0.65,
+  });
 
   sound.playSnap();
   triggerHaptic(22);
@@ -1200,9 +1285,32 @@ function popBubble(bubbleObj) {
 
   bubbleObj.targetScaleY = -0.38;
   bubbleObj.targetY = BASE_HEIGHT * 0.5 + 0.065;
+  bubbleObj.scaleYVel = -19; // Bật lò xo lún nhanh xuống như silicone thật
+  bubbleObj.yVel = 0.65;
   bubbleObj.mesh.castShadow = false;
   bubbleObj.material.color.setHex(bubbleObj.colorDef.popped);
   bubbleObj.material.roughness = 0.85;
+
+  // Hiệu ứng vòng sóng lan tỏa nhẹ trên mặt bàn bong bóng
+  const worldPos = new THREE.Vector3();
+  bubbleObj.mesh.getWorldPosition(worldPos);
+  spawnPopRing(worldPos.x, worldPos.y + 0.16, worldPos.z, bubbleObj.colorDef.unpopped, {
+    startScale: 0.85,
+    endScale: 2.3,
+    duration: 0.34,
+    opacity: 0.78,
+  });
+
+  // Sóng rung silicone lan sang các bong bóng lân cận
+  for (let i = 0; i < bubbleLookup.length; i++) {
+    const other = bubbleLookup[i];
+    if (other === bubbleObj) continue;
+    const dist = Math.hypot(other.r - bubbleObj.r, other.c - bubbleObj.c);
+    if (dist > 0 && dist <= 2.35) {
+      const falloff = 1 - dist / 2.6;
+      other.rippleVel -= 5.8 * falloff;
+    }
+  }
 
   const poppedCount = sideState.popped.size;
   sound.playPop(poppedCount % 6);
@@ -1323,6 +1431,9 @@ function handlePointerDown(e) {
     });
     pObj.targetY = 0.65; // Nhấc cao mảnh đang cầm
     pObj.targetScale = 1.0; // Phóng về đúng kích thước bàn base khi cầm
+    pObj.prevDragX = pObj.group.position.x;
+    pObj.prevDragZ = pObj.group.position.z;
+    pObj.squishVel = 2.8; // Hiệu ứng vươn nhẹ khi nhấc mảnh lên khỏi bàn
     state.hintPieceIndex = -1;
   } else {
     // Pop mode: tap or start continuous swipe
@@ -1555,9 +1666,11 @@ function animate(now) {
       state.flipping = false;
       state.flipProgress = 0;
       boardRoot.rotation.z = 0;
-      boardRoot.position.y = 0;
-      state.bounceTimer = 0.24;
-      state.bounceStrength = 0.032;
+      // Cảm giác đáp xuống mặt bàn có trọng lượng (lò xo giảm chấn)
+      flipThudOffset = 0.04;
+      flipThudVel = -4.2;
+      state.bounceTimer = 0.28;
+      state.bounceStrength = 0.036;
     } else {
       const t = state.flipProgress;
       const eased = 0.5 - 0.5 * Math.cos(t * Math.PI);
@@ -1567,19 +1680,24 @@ function animate(now) {
         : -dir * (1 - eased) * Math.PI;
       boardRoot.rotation.z = angle;
 
-      // Nhấc bảng lên khỏi mặt bàn khi xoay để không bị xuyên sàn
+      // Nhấc bảng lên khỏi mặt bàn theo đường cong parabol nhẹ khi xoay
       const liftHeight = Math.max(2.1, boardWidth * 0.34);
       boardRoot.position.y = Math.sin(t * Math.PI) * liftHeight;
     }
+  } else if (Math.abs(flipThudOffset) > 0.0005 || Math.abs(flipThudVel) > 0.001) {
+    [flipThudOffset, flipThudVel] = stepSpring(flipThudOffset, flipThudVel, 0, 290, 18, dt);
+    boardRoot.position.y = flipThudOffset;
+  } else {
+    boardRoot.position.y = 0;
   }
 
-  // Hiệu ứng nảy phồng khi hoàn thành
+  // Hiệu ứng nảy phồng khi hoàn thành / phản hồi ấn nhẹ
   if (state.bounceTimer > 0) {
     state.bounceTimer = Math.max(0, state.bounceTimer - dt);
     const pulse = 1 + Math.sin(now * 0.022) * state.bounceStrength * Math.min(1, state.bounceTimer * 2);
     boardRoot.scale.set(pulse, pulse, pulse);
   } else {
-    boardRoot.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 10));
+    boardRoot.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 12));
   }
 
   // Gợi ý tự động sau ~2.5s không thao tác khi đang ghép mảnh
@@ -1596,7 +1714,7 @@ function animate(now) {
     }
   }
 
-  // Cập nhật vị trí, kích thước & vùng sáng dưới bàn base cho từng mảnh ghép
+  // Cập nhật vật lý lò xo – giảm chấn, độ nghiêng quán tính & vùng sáng bàn base cho từng mảnh ghép
   const lerpRate = Math.min(1, dt * 14);
   for (let q = 0; q < pieceObjects.length; q++) {
     const pObj = pieceObjects[q];
@@ -1604,19 +1722,39 @@ function animate(now) {
     const isDragged = Boolean(dragInfo);
     const isPlaced = sideState.placed.has(q);
 
+    let desiredRotX = 0;
+    let desiredRotZ = 0;
+
     if (!isDragged) {
-      pObj.group.position.x = THREE.MathUtils.lerp(pObj.group.position.x, pObj.targetX, lerpRate);
-      pObj.group.position.z = THREE.MathUtils.lerp(pObj.group.position.z, pObj.targetZ, lerpRate);
+      [pObj.group.position.x, pObj.vx] = stepSpring(pObj.group.position.x, pObj.vx, pObj.targetX, 260, 20, dt);
+      [pObj.group.position.z, pObj.vz] = stepSpring(pObj.group.position.z, pObj.vz, pObj.targetZ, 260, 20, dt);
+    } else {
+      // Nghiêng quán tính theo vận tốc kéo tay trên mặt phẳng XZ
+      const dragVx = dt > 0.001 ? (pObj.group.position.x - pObj.prevDragX) / dt : 0;
+      const dragVz = dt > 0.001 ? (pObj.group.position.z - pObj.prevDragZ) / dt : 0;
+      pObj.prevDragX = pObj.group.position.x;
+      pObj.prevDragZ = pObj.group.position.z;
+      desiredRotZ = THREE.MathUtils.clamp(-dragVx * 0.022, -0.22, 0.22);
+      desiredRotX = THREE.MathUtils.clamp(dragVz * 0.022, -0.22, 0.22);
     }
 
-    const nextScale = THREE.MathUtils.lerp(pObj.group.scale.x, pObj.targetScale, lerpRate);
-    pObj.group.scale.setScalar(nextScale);
+    [pObj.rotX, pObj.rotXVel] = stepSpring(pObj.rotX, pObj.rotXVel, desiredRotX, 240, 16, dt);
+    [pObj.rotZ, pObj.rotZVel] = stepSpring(pObj.rotZ, pObj.rotZVel, desiredRotZ, 240, 16, dt);
+    pObj.group.rotation.x = pObj.rotX;
+    pObj.group.rotation.z = pObj.rotZ;
+
+    // Đàn hồi silicone khi nhấc lên / thả xuống (bảo toàn thể tích x/z phồng nhẹ khi y nén xuống)
+    [pObj.squish, pObj.squishVel] = stepSpring(pObj.squish, pObj.squishVel, 0, 340, 15, dt);
+    [pObj.currentScale, pObj.scaleVel] = stepSpring(pObj.currentScale, pObj.scaleVel, pObj.targetScale, 250, 18, dt);
+    const sqY = Math.max(0.84, Math.min(1.18, 1 + pObj.squish * 0.14));
+    const sqXZ = Math.max(0.88, Math.min(1.14, 1 - pObj.squish * 0.07));
+    pObj.group.scale.set(pObj.currentScale * sqXZ, pObj.currentScale * sqY, pObj.currentScale * sqXZ);
 
     let desiredY = pObj.targetY;
     if (q === state.hintPieceIndex && !isDragged && !sideState.assembled && !isPlaced) {
       desiredY = Math.abs(Math.sin(now * 0.008)) * 0.34;
     }
-    pObj.group.position.y = THREE.MathUtils.lerp(pObj.group.position.y, desiredY, lerpRate);
+    [pObj.group.position.y, pObj.vy] = stepSpring(pObj.group.position.y, pObj.vy, desiredY, 270, 18, dt);
 
     // Cập nhật ánh sáng dưới bàn base
     const fObj = frameObjects[q];
@@ -1655,16 +1793,48 @@ function animate(now) {
     }
   }
 
-  // Hoạt ảnh bóp bong bóng
-  const bubbleRate = Math.min(1, dt * 18);
+  // Hoạt ảnh lò xo silicone bong bóng + sóng rung lân cận + phồng thể tích khi bật lún
   for (let i = 0; i < bubbleLookup.length; i++) {
     const b = bubbleLookup[i];
-    if (Math.abs(b.currentScaleY - b.targetScaleY) > 0.002) {
-      b.currentScaleY = THREE.MathUtils.lerp(b.currentScaleY, b.targetScaleY, bubbleRate);
-      b.currentY = THREE.MathUtils.lerp(b.currentY, b.targetY, bubbleRate);
-      b.mesh.scale.y = b.currentScaleY;
-      b.mesh.position.y = b.currentY;
+    const hasMain =
+      Math.abs(b.currentScaleY - b.targetScaleY) > 0.002 ||
+      Math.abs(b.scaleYVel) > 0.01;
+    const hasRipple = Math.abs(b.ripple) > 0.002 || Math.abs(b.rippleVel) > 0.01;
+
+    if (hasMain || hasRipple) {
+      [b.currentScaleY, b.scaleYVel] = stepSpring(b.currentScaleY, b.scaleYVel, b.targetScaleY, 520, 19, dt);
+      [b.currentY, b.yVel] = stepSpring(b.currentY, b.yVel, b.targetY, 380, 19, dt);
+      [b.ripple, b.rippleVel] = stepSpring(b.ripple, b.rippleVel, 0, 320, 13, dt);
+
+      const finalScaleY = b.currentScaleY + b.ripple * 0.24;
+      const radialBulge = 1 + Math.min(0.14, Math.abs(b.scaleYVel) * 0.007 + Math.abs(b.ripple) * 0.08);
+      b.mesh.scale.set(radialBulge, finalScaleY, radialBulge);
+      b.mesh.position.y = b.currentY + b.ripple * 0.018;
+    } else if (b.mesh.scale.x !== 1) {
+      b.mesh.scale.set(1, b.targetScaleY, 1);
+      b.mesh.position.y = b.targetY;
     }
+  }
+
+  // Cập nhật các vòng sóng nổ 3D (FX rings)
+  if (activeRings.length > 0) {
+    const alive = [];
+    for (let i = 0; i < activeRings.length; i++) {
+      const r = activeRings[i];
+      r.age += dt;
+      if (r.age >= r.maxAge) {
+        fxGroup.remove(r.mesh);
+        r.mat.dispose();
+        continue;
+      }
+      const p = r.age / r.maxAge;
+      const easedOut = 1 - Math.pow(1 - p, 3);
+      const scale = r.startScale + (r.endScale - r.startScale) * easedOut;
+      r.mesh.scale.setScalar(scale);
+      r.mat.opacity = r.baseOpacity * (1 - p);
+      alive.push(r);
+    }
+    activeRings = alive;
   }
 
   renderer.render(scene, camera);
